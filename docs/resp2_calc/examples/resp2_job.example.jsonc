@@ -1,0 +1,185 @@
+{
+  // 输入格式版本；当前固定为 1，用于后续兼容性迁移。
+  "schema_version": 1,
+
+  // 用户自定义作业标识，用于报告和产物说明，不影响计算化学内容。
+  "job_name": "resp2_optimization",
+
+  "molecule": {
+    // 用户自定义分子标识；不需要填写 SMILES 或分子类别。
+    "name": "molecule",
+
+    "geometry": {
+      // 必填：初始几何文件；相对路径以 resp2_job.json 所在目录为基准。
+      "path": "initial.xyz",
+
+      // 必填：几何文件格式，需与实际文件一致；本例使用标准 XYZ。
+      "format": "xyz",
+
+      // 必填：几何坐标单位；本例使用 angstrom。
+      "units": "angstrom"
+    },
+
+    // 当前 QM 工作流固定为中性体系；必须填写 0，其他值在计算前报错。
+    "charge": 0,
+
+    // 当前 QM 工作流固定为单重态；必须填写 1，其他值在计算前报错。
+    "multiplicity": 1,
+
+    // 当前固定为 c1，避免自动对称性设置改变几何表示。
+    "symmetry": "c1",
+
+    // 当前固定为 true；对应 Psi4 no_reorient，保持输入几何取向。
+    "no_reorient": true,
+
+    // 当前固定为 true；对应 Psi4 no_com，不将几何重新平移至质心。
+    "no_com": true
+  },
+
+  "optimization": {
+    // true 表示先执行 Psi4 优化；false 表示输入几何已优化，直接进入两相单点。
+    "enabled": true,
+
+    // 当前几何优化后端固定为 psi4。
+    "engine": "psi4",
+
+    "method": {
+      // 可配置泛函，默认值为 M06-2X。
+      "functional": "M06-2X",
+
+      // 可配置色散修正，默认值为 GD3；M06-2X + GD3 对应 m06-2x-d3。
+      "dispersion": "GD3",
+
+      // 可配置优化基组；省略时按原子数自动选择：<=30 用 def2-TZVP，>30 用 def2-SVP。
+      "basis": "def2-TZVP"
+    },
+
+    "scf": {
+      // SCF 求解类型，默认 DF；对应 Psi4 的 scf_type df。
+      "type": "DF",
+
+      // SCF 能量收敛阈值，默认 1e-10；这是 SCF 参数，不是几何优化收敛阈值。
+      "e_convergence": 1e-10,
+
+      // SCF 密度收敛阈值，默认 1e-8；这是 SCF 参数，不是几何优化收敛阈值。
+      "d_convergence": 1e-8
+    },
+
+    // 可选：优化后额外计算的分子性质；dipole 表示输出偶极矩。
+    "properties": [
+      "dipole"
+    ]
+  },
+
+  "single_point": {
+    "method": {
+      // 可配置两相单点泛函，默认 M06-2X；与优化方法分别设置。
+      "functional": "M06-2X",
+
+      // 可配置两相单点色散修正，默认 GD3。
+      "dispersion": "GD3",
+
+      // 可配置两相单点基组，默认 def2-TZVP；两相必须使用同一基组。
+      "basis": "def2-TZVP"
+    },
+
+    "scf": {
+      // 两相单点的 SCF 求解类型，默认 DF。
+      "type": "DF",
+
+      // 两相单点的 SCF 能量收敛阈值，默认 1e-10。
+      "e_convergence": 1e-10,
+
+      // 两相单点的 SCF 密度收敛阈值，默认 1e-8。
+      "d_convergence": 1e-8
+    },
+
+    "solvent": {
+      // 溶剂相名称，默认 tol 并规范化为 toluene；气相不使用该字段。
+      "name": "tol",
+
+      // 当前 ddX 隐式溶剂模型固定为 pcm。
+      "model": "pcm",
+
+      // ddX 原子半径集合，默认 uff。
+      "radii_set": "uff"
+    },
+
+    // 可选：单点输出性质；dipole 表示保留两相偶极矩。
+    "properties": [
+      "dipole"
+    ]
+  },
+
+  "resp": {
+    "grid": {
+      // ESP 格点密度，单位 points/Angstrom^2，默认 15.0。
+      "vdw_point_density": 15.0
+    },
+
+    // 标准两步 RESP 的 Stage 1 restraint height，默认 0.0005。
+    "restraint_height_stage_1": 0.0005,
+
+    // 标准两步 RESP 的 Stage 2 restraint height，默认 0.001。
+    "restraint_height_stage_2": 0.001,
+
+    "charge_constraints": {
+      // 对称重原子是否自动等效，当前默认 false。
+      "symmetric_atoms_are_equivalent": false,
+
+      // 是否等效甲基内氢原子，当前默认 true。
+      "symmetric_methyls": true,
+
+      // 是否等效亚甲基内氢原子，当前默认 true。
+      "symmetric_methylenes": true
+    }
+  },
+
+  "resp2": {
+    // 溶剂相权重，默认 0.5；气相权重为 1-delta。
+    "delta": 0.5,
+
+    // 当前固定 true：始终均摊最终 RESP2 残差，并在 QC 中报告修正量。
+    "neutralize": true,
+
+    // 两相及均摊后总电荷允许误差，单位 e，默认 1e-4。
+    "charge_tolerance": 1e-4,
+
+    // 两相坐标一致性绝对容差，单位 Angstrom，默认 1e-6。
+    "coordinate_tolerance": 1e-6
+  },
+
+  "resources": {
+    // 必填：Psi4 使用的 CPU 线程数，按实际可用资源填写正整数；本例为 8。
+    "threads": 8,
+
+    // 必填：Psi4 内存上限，单位 GB，按实际可用资源填写正数；本例为 8。
+    "memory_gb": 8
+  },
+
+  "output": {
+    // 必填：本次运行的独立输出目录；相对路径以 resp2_job.json 所在目录为基准。
+    "directory": "resp2_run",
+
+    // 优化后标准 XYZ 几何的输出路径，相对于 output.directory。
+    "optimized_geometry": "geometry/optimized.xyz",
+
+    // 生成的 Psi4 优化输入文件路径，相对于 output.directory。
+    "psi4_input": "qm/optimization.in",
+
+    // Psi4 原始优化日志路径，相对于 output.directory。
+    "psi4_output": "qm/optimization.out",
+
+    // 最终逐原子 RESP2 CSV 路径，包含两相、原始 RESP2 和最终电荷。
+    "charges_csv": "charges/resp2.csv",
+
+    // 最终 RESP2 JSON 路径，保存完整配置、逐原子电荷和残差均摊记录。
+    "charges_json": "charges/resp2.json",
+
+    // 机器可读 QC 报告路径。
+    "qc_json": "qc/qc.json",
+
+    // 人工可读 QC 报告路径，由同一份 QC 数据生成。
+    "qc_markdown": "qc/qc.md"
+  }
+}
