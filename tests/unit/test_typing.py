@@ -1,21 +1,70 @@
 """Tests for UnitTyper (stage 2) and multi-FF typing from one geometry."""
 
 import json
+from collections import Counter
 from pathlib import Path
 
 import pytest
 from rdkit import Chem
 
 from AutoPoly.core.exceptions import ValidationError
+from AutoPoly.core.conf import FORCE_FIELD_REGISTRY
 from AutoPoly.pipeline.geometry import GeometryBuilder, GeometryConfig
 from AutoPoly.models.molecule import Molecule
-from AutoPoly.monomers.monomer_generator import SMARTSTyper
+from AutoPoly.monomers.monomer_generator import SMARTSTyper, AtomTypingError
+from AutoPoly.forcefields.amber_typing import AmberToolsTyper
 from AutoPoly.models.polymer import Polymer
 from AutoPoly.core.system import System
 from AutoPoly.pipeline.typing import UnitTyper
 from AutoPoly.pipeline.units import UnitLibrary
 
 PE_SEQUENCE = ["CC[*]", "[*]CC[*]", "[*]CC"]
+
+RESEARCH_CHAIN_MOL2 = Path(
+    "/home/large_storge/jrf/simulation/NN_MLP_transibility_research/"
+    "calculations/cispip_h5_resp2/inputs/chain.mol2"
+)
+
+
+def _research_chain_smiles():
+    """Read the machine-local cis-PIP chain and return a plain SMILES."""
+    lines = RESEARCH_CHAIN_MOL2.read_text().splitlines()
+    fixed = []
+    state = None
+    for line in lines:
+        if line.startswith("@<TRIPOS>MOLECULE"):
+            fixed.append(line)
+            state = "molecule"
+            continue
+        if state == "molecule":
+            if line.strip():
+                fixed.append(line)
+            continue
+        if line.startswith("@<TRIPOS>ATOM"):
+            state = "atom"
+            fixed.append(line)
+            continue
+        if line.startswith("@<TRIPOS>BOND"):
+            state = "bond"
+            fixed.append(line)
+            continue
+        if state == "atom" and line.strip():
+            parts = line.split()
+            parts[5] = parts[5].split(".")[0]
+            fixed.append(" ".join(parts))
+        elif line.strip():
+            fixed.append(line)
+    fixed.extend([
+        "@<TRIPOS>SUBSTRUCTURE",
+        "1 UNL1 1 TEMP 0 **** **** 0 ROOT",
+        "",
+    ])
+    mol = Chem.MolFromMol2Block("\n".join(fixed), sanitize=False,
+                                removeHs=False)
+    assert mol is not None
+    mol.UpdatePropertyCache(strict=False)
+    Chem.SanitizeMol(mol)
+    return Chem.MolToSmiles(Chem.RemoveHs(mol))
 
 
 def _build_geometry(tmp_path, models=None, name="pe"):
@@ -89,6 +138,79 @@ class TestTyping:
         for row, atom in zip(lt_rows, variant["atoms"]):
             assert row[1] == ref_types[atom["map_num"]]
 
+    def test_gaff2_typer_uses_ambertools_backend(self):
+        typer = SMARTSTyper("gaff2", verbose=False)
+        assert isinstance(typer._ambertools, AmberToolsTyper)
+        assert FORCE_FIELD_REGISTRY["gaff2"]["fdefn"] is None
+        assert typer.factory is None
+        assert typer.fdef_path is None
+        assert typer.charge_dict == {}
+
+    def test_gaff_typer_still_uses_smarts(self):
+        typer = SMARTSTyper("gaff", verbose=False)
+        assert typer._ambertools is None
+        assert typer.factory is not None
+        assert typer.fdef_path.endswith("gaff_lt.fdefn")
+
+    def test_gaff2_unit_typer_uses_ambertools_backend(self, tmp_path):
+        geom = _build_geometry(tmp_path)
+        typer = UnitTyper(geom.dir, "gaff2")
+        assert isinstance(typer.typer._ambertools, AmberToolsTyper)
+        assert typer.typer.factory is None
+        typer.type()
+
+    def test_gaff2_production_lt_uses_ambertools_ha(self, tmp_path):
+        system = System(out=str(tmp_path / "out"))
+        alkene = Molecule(Count=1, Smiles=r"CC/C(C)=C\C", Name="alkene")
+        geom = GeometryBuilder(
+            system, "alkene", GeometryConfig(use_mc_chain_growth=False)
+        ).build([alkene])
+        UnitTyper(geom.dir, "gaff2").type()
+
+        build_dir = Path(geom.dir).parent / "build" / "gaff2"
+        rows = _lt_atom_types(build_dir / "alkene.lt")
+        types = [row[1] for row in rows]
+        assert types.count("@atom:ha") == 1
+        assert types.count("@atom:hc") == 11
+        assert types.count("@atom:c3") == 4
+        assert types.count("@atom:c2") == 2
+
+    @pytest.mark.skipif(
+        not RESEARCH_CHAIN_MOL2.is_file(),
+        reason="machine-local cis-PIP research chain is unavailable",
+    )
+    def test_cispip_262_production_unit_typer_uses_ambertools(self, tmp_path):
+        smiles = _research_chain_smiles()
+        system = System(out=str(tmp_path / "out"))
+        molecule = Molecule(Count=1, Smiles=smiles, Name="cispip")
+        geom = GeometryBuilder(
+            system, "cispip", GeometryConfig(use_mc_chain_growth=False)
+        ).build([molecule])
+        typer = UnitTyper(geom.dir, "gaff2")
+        assert isinstance(typer.typer._ambertools, AmberToolsTyper)
+        typer.type()
+
+        rows = _lt_atom_types(
+            Path(geom.dir).parent / "build" / "gaff2" / "cispip.lt"
+        )
+        assert Counter(row[1] for row in rows) == {
+            "@atom:c3": 60,
+            "@atom:c2": 40,
+            "@atom:hc": 142,
+            "@atom:ha": 20,
+        }
+
+    def test_gaff2_backend_error_is_wrapped(self, monkeypatch):
+        typer = SMARTSTyper("gaff2", verbose=False)
+
+        def fail(_mol):
+            raise ValidationError("synthetic backend failure")
+
+        monkeypatch.setattr(typer._ambertools, "assign_atom_types", fail)
+        mol = Chem.AddHs(Chem.MolFromSmiles("CCO"))
+        with pytest.raises(AtomTypingError, match="GAFF2 atom typing failed"):
+            typer.assign_atom_types(mol)
+
     def test_gaff_gasteiger_charges(self, tmp_path):
         """GAFF typing writes Gasteiger charges computed on the full chain."""
         geom = _build_geometry(tmp_path)
@@ -104,7 +226,9 @@ class TestTyping:
     def test_gaff2_gasteiger_charges(self, tmp_path):
         """GAFF2 typing writes Gasteiger charges computed on the full chain."""
         geom = _build_geometry(tmp_path)
-        UnitTyper(geom.dir, "gaff2").type()
+        typer = UnitTyper(geom.dir, "gaff2")
+        assert isinstance(typer.typer._ambertools, AmberToolsTyper)
+        typer.type()
 
         build_dir = Path(geom.dir).parent / "build" / "gaff2"
         rows = _lt_atom_types(build_dir / "monomer_0_1i.lt")
@@ -120,7 +244,12 @@ class TestTyping:
         geom = GeometryBuilder(
             system, "sol", GeometryConfig(use_mc_chain_growth=False)
         ).build([water])
-        UnitTyper(geom.dir, ff).type()
+        typer = UnitTyper(geom.dir, ff)
+        if ff == "gaff2":
+            assert isinstance(typer.typer._ambertools, AmberToolsTyper)
+        else:
+            assert typer.typer._ambertools is None
+        typer.type()
 
         build_dir = Path(geom.dir).parent / "build" / ff
         rows = _lt_atom_types(build_dir / "water.lt")
