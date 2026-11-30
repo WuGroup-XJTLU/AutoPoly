@@ -1,8 +1,9 @@
 """
-GAFF Atom Type Completeness Validation Test
+GAFF/GAFF2 Atom Type Completeness Validation Test
 
 This module validates that all atom types defined in gaff_lt.fdefn
-are also present in gaff.lt to ensure proper force field coverage.
+are also present in the bundled GAFF parameter files (gaff.lt and
+gaff2.lt) to ensure proper force field coverage.
 """
 
 import re
@@ -10,11 +11,17 @@ import pathlib
 from typing import Set, Dict, Tuple
 from collections import defaultdict
 
+import pytest
+
 
 # File paths relative to project root
 GAFF_LT_FDEFN = pathlib.Path(__file__).parent.parent / "AutoPoly/extern/rdlt_data/gaff_lt.fdefn"
 GAFF_LT = pathlib.Path(__file__).parent.parent / "AutoPoly/extern/moltemplate/force_fields/gaff.lt"
+GAFF2_LT = pathlib.Path(__file__).parent.parent / "AutoPoly/extern/moltemplate/force_fields/gaff2.lt"
 GAFF_TOMOLTEMPLATE = pathlib.Path(__file__).parent.parent / "AutoPoly/extern/rdlt_data/gaff_tomoltemplate.txt"
+
+# Atom type names may contain a trailing charge marker (e.g. GAFF2's "n+").
+ATOM_TYPE = r"[A-Za-z0-9+]+"
 
 
 def parse_fdefn_atom_types(filepath: pathlib.Path) -> Set[str]:
@@ -28,7 +35,7 @@ def parse_fdefn_atom_types(filepath: pathlib.Path) -> Set[str]:
         Set of atom type names (e.g., {'c', 'c1', 'c3', ...})
     """
     atom_types = set()
-    pattern = re.compile(r'DefineFeature\s+@atom:(\w+)\s+')
+    pattern = re.compile(r'DefineFeature\s+@atom:([A-Za-z0-9+]+)\s+')
 
     with open(filepath, 'r') as f:
         for line in f:
@@ -53,7 +60,7 @@ def parse_gaff_lt_atom_types(filepath: pathlib.Path) -> Set[str]:
         Set of atom type names (e.g., {'c', 'c1', 'c3', ...})
     """
     atom_types = set()
-    pattern = re.compile(r'@atom:(\w+)\s+\d+\.\d+')
+    pattern = re.compile(r'@atom:([A-Za-z0-9+]+)\s+\d+\.\d+')
     in_masses_section = False
 
     with open(filepath, 'r') as f:
@@ -86,7 +93,7 @@ def parse_gaff_lt_pair_coeffs(filepath: pathlib.Path) -> Set[str]:
         Set of atom type names
     """
     atom_types = set()
-    pattern = re.compile(r'pair_coeff\s+@atom:(\w+)\s+@atom:')
+    pattern = re.compile(r'pair_coeff\s+@atom:([A-Za-z0-9+]+)\s+@atom:')
     in_pair_coeff_section = False
 
     with open(filepath, 'r') as f:
@@ -264,16 +271,19 @@ def generate_report(
     return "\n".join(lines)
 
 
-def test_gaff_completeness():
+@pytest.mark.parametrize(
+    "lt_path", [GAFF_LT, GAFF2_LT], ids=["gaff", "gaff2"]
+)
+def test_gaff_completeness(lt_path):
     """
     Main test function for pytest.
 
     This test validates that all atom types in gaff_lt.fdefn have
-    corresponding definitions in gaff.lt.
+    corresponding definitions in each bundled GAFF parameter file.
     """
     # Parse files
     fdefn_types = parse_fdefn_atom_types(GAFF_LT_FDEFN)
-    gaff_lt_types = get_all_gaff_lt_atom_types(GAFF_LT)
+    gaff_lt_types = get_all_gaff_lt_atom_types(lt_path)
     mapping = parse_mapping_file(GAFF_TOMOLTEMPLATE)
 
     # Validate completeness
@@ -281,12 +291,13 @@ def test_gaff_completeness():
 
     # Generate and print report
     report = generate_report(fdefn_types, gaff_lt_types, missing, extra, mapping)
-    print(report)
+    print(f"\n{lt_path.name}\n{report}")
 
     # Assert that there are no missing types
     assert not missing, (
-        f"Found {len(missing)} atom types in gaff_lt.fdefn that are missing in gaff.lt. "
-        "These will cause runtime failures. See report above for details."
+        f"Found {len(missing)} atom types in gaff_lt.fdefn that are missing in "
+        f"{lt_path.name}. These will cause runtime failures. "
+        "See report above for details."
     )
 
 
@@ -300,13 +311,39 @@ def test_fdefn_types_exist():
     assert len(fdefn_types) > 20, "Expected more atom types in fdefn"
 
 
-def test_gaff_lt_types_exist():
-    """Basic smoke test to ensure gaff.lt file is being parsed correctly."""
-    gaff_lt_types = get_all_gaff_lt_atom_types(GAFF_LT)
-    # We should have many more types in gaff.lt
-    assert 'c3' in gaff_lt_types, "Expected @atom:c3 to be in gaff.lt"
-    assert 'ha' in gaff_lt_types, "Expected @atom:ha to be in gaff.lt"
-    assert len(gaff_lt_types) > 60, "Expected more atom types in gaff.lt"
+@pytest.mark.parametrize(
+    "lt_path", [GAFF_LT, GAFF2_LT], ids=["gaff", "gaff2"]
+)
+def test_gaff_lt_types_exist(lt_path):
+    """Basic smoke test to ensure each parameter file is parsed correctly."""
+    gaff_lt_types = get_all_gaff_lt_atom_types(lt_path)
+    # We should have many more types in gaff.lt / gaff2.lt
+    assert 'c3' in gaff_lt_types, f"Expected @atom:c3 to be in {lt_path.name}"
+    assert 'ha' in gaff_lt_types, f"Expected @atom:ha to be in {lt_path.name}"
+    assert len(gaff_lt_types) > 60, f"Expected more atom types in {lt_path.name}"
+
+
+def test_gaff2_parses_charged_atom_type():
+    """The GAFF2 source includes 'n+', which word-character-only regexes miss."""
+    gaff2_types = get_all_gaff_lt_atom_types(GAFF2_LT)
+    assert 'n+' in gaff2_types
+
+
+def test_gaff2_source_has_new_atom_types():
+    """The vendored GAFF2 file must expose the 2.2.30 additions."""
+    gaff2_types = get_all_gaff_lt_atom_types(GAFF2_LT)
+    assert {'c5', 'c6', 'hb'} <= gaff2_types
+    # The 2.2.30 distribution no longer defines the old dummy copper type.
+    assert 'Cu' not in gaff2_types
+
+
+def test_gaff2_provenance_header():
+    """The vendored file records the parameter source it was generated from."""
+    header = GAFF2_LT.read_text()[:800]
+    assert "Version 2.2.30, Oct 2025" in header
+    assert ("2244b58627a85693776d12a0155a292f72b65b4398a03b87958136ad7460c67f"
+            in header)
+    assert "amber2lt.py v0.2.1" in header
 
 
 if __name__ == "__main__":
@@ -314,6 +351,9 @@ if __name__ == "__main__":
     print(f"Validating GAFF atom type definitions...\n")
     print(f"gaff_lt.fdefn: {GAFF_LT_FDEFN}")
     print(f"gaff.lt: {GAFF_LT}")
+    print(f"gaff2.lt: {GAFF2_LT}")
     print(f"gaff_tomoltemplate.txt: {GAFF_TOMOLTEMPLATE}\n")
 
-    test_gaff_completeness()
+    for lt_path in (GAFF_LT, GAFF2_LT):
+        print(f"\n=== {lt_path.name} ===")
+        test_gaff_completeness(lt_path)

@@ -14,6 +14,11 @@ def gaff2():
     return ForceFieldTables(FF_DIR / "gaff2.lt")
 
 
+@pytest.fixture(scope="module")
+def gaff():
+    return ForceFieldTables(FF_DIR / "gaff.lt")
+
+
 def test_gaff2_bond_lookup(gaff2):
     name, coeff = gaff2.bond_for("c3", "oh")
     assert name == "c3-oh"
@@ -59,6 +64,54 @@ def test_gaff2_mass(gaff2):
 def test_load_force_field_tables_registry():
     tables = load_force_field_tables("gaff2")
     assert isinstance(tables, ForceFieldTables)
+
+
+def test_load_force_field_tables_gaff_uses_gaff_lt():
+    """GAFF and GAFF2 must resolve to their own parameter files."""
+    gaff_tables = load_force_field_tables("gaff")
+    gaff2_tables = load_force_field_tables("gaff2")
+    assert gaff_tables.path.name == "gaff.lt"
+    assert gaff2_tables.path.name == "gaff2.lt"
+
+
+def test_gaff_tables_exclude_gaff2_only_types(gaff):
+    """The GAFF file must not pick up GAFF2-only parameters."""
+    assert gaff.mass_for("c3") == pytest.approx(12.01)
+    assert gaff.mass_for("c5") is None
+    assert gaff.bond_for("c3", "c5") is None
+
+
+def test_gaff2_c5_c6_bond_parameters(gaff2):
+    name, coeff = gaff2.bond_for("c3", "c5")
+    assert name == "c3-c5"
+    assert "harmonic" in coeff
+    name, coeff = gaff2.bond_for("c3", "c6")
+    assert name == "c3-c6"
+    assert "harmonic" in coeff
+
+
+def test_gaff2_c5_angle_parameters(gaff2):
+    name, coeff = gaff2.angle_for("c3", "c5", "c3")
+    assert name == "c3-c5-c3"
+    assert "harmonic" in coeff
+
+
+def test_gaff2_charged_nitrogen_parameters(gaff2):
+    """GAFF2 defines 'n+' (NH4+); the .lt parser must keep the '+'."""
+    assert gaff2.mass_for("n+") == pytest.approx(14.01)
+    name, coeff = gaff2.bond_for("hn", "n+")
+    assert name == "hn-n+"
+    assert "harmonic" in coeff
+
+
+def test_gaff2_bridging_hydrogen_parameters(gaff2):
+    """GAFF2 2.2.30 adds 'hb', which has mass and LJ data but no bonds."""
+    assert gaff2.mass_for("hb") == pytest.approx(1.008)
+    assert gaff2.pair_for("hb", "hb") is not None
+
+
+def test_gaff2_drops_removed_copper_type(gaff2):
+    assert gaff2.mass_for("Cu") is None
 
 
 # ---------------------------------------------------------------------------

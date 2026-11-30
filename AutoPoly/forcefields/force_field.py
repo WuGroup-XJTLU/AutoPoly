@@ -193,27 +193,30 @@ class ForceFieldManager:
 
     def make_gaff_lt(self) -> None:
         """
-        Create GAFF force field file using GAFFAnalyzer.
+        Create a GAFF or GAFF2 force field file using GAFFAnalyzer.
 
         This method delegates to the GAFFAnalyzer class to analyze the topology
-        used in the monomer files and creates a filtered version of gaff.lt
-        containing only the relevant parameters.
+        used in the monomer files and creates a filtered version of the selected
+        parameter file (gaff.lt for force_field="gaff", gaff2.lt for
+        force_field="gaff2") containing only the relevant parameters.
 
         The method:
         1. Validates that GAFF analyzer is initialized
         2. Calls GAFFAnalyzer.create_gaff_subset() to analyze monomers
-        3. Generates gaff.lt with only necessary parameters
+        3. Generates the selected .lt file with only necessary parameters
 
         Raises:
             SystemExit: If GAFF analyzer is not initialized or analysis fails
 
         Note:
-            This requires force_field="gaff" to be set during initialization.
-            The model attribute must be set before calling this method.
+            This requires force_field="gaff" or "gaff2" to be set during
+            initialization.  The model attribute must be set before calling
+            this method.
         """
         if self.gaff_analyzer is None:
             raise GenerationError(
-                "GAFF analyzer not initialized. Set force_field='gaff' to use this method."
+                "GAFF analyzer not initialized. Set force_field='gaff' or "
+                "'gaff2' to use this method."
             )
 
         self.gaff_analyzer.create_gaff_subset(
