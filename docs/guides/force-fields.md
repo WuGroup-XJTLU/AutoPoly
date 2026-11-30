@@ -34,7 +34,37 @@ The general AMBER force field — comprehensive coverage of organic and drug-lik
 
 ### GAFF2 — `"gaff2"`
 
-GAFF with improved bond, angle, and torsional parameters. Prefer it over GAFF for new projects when no legacy compatibility is needed.
+GAFF with improved bond, angle, and torsional parameters. The bundled
+`gaff2.lt` is generated in full from **GAFF2 2.2.30 (Oct 2025)**; its source
+SHA-256 and conversion command are recorded in the file header. GAFF and GAFF2
+use separate parameter files (`gaff.lt` and `gaff2.lt`, respectively).
+
+The previous AutoPoly snapshot was based on **GAFF2 2.11 (May 2016)** and
+additionally contained local `nu`/`nv` approximations; its own header did not
+record that version. The `force_field="gaff2"` API remains unchanged, but it
+now always selects 2.2.30. There is no separate runtime selector for the old
+parameter set; the previous file remains available through git history.
+
+GAFF2 atom typing uses a vendored **AmberTools 26.0**
+`antechamber → bondtype → atomtype` chain and the pinned
+`ATOMTYPE_GFF2.DEF`; it does not use the manually maintained GAFF SMARTS
+table. No system AmberTools installation or `AMBERHOME` is required. This
+backend currently supports **Linux x86-64** and produces a
+`py3-none-manylinux_2_17_x86_64` wheel. AmberTools 26.0 and GAFF2 2.2.30 are
+software and force-field versions, respectively, not the same version label.
+See `AutoPoly/extern/ambertools/licenses/` for the GPL/cifparse notices,
+source provenance, and the restriction on publishing artifacts before the
+corresponding-source obligations are addressed.
+
+Charges are unchanged: AutoPoly still computes Gasteiger charges separately;
+the typing backend does not calculate AM1-BCC or RESP2 charges.
+
+**Missing parameters need explicit review.** The full parameter table does not
+contain a direct entry for every atom-type combination. The current pipeline
+does not automatically add `parmchk2` or handwritten fallback parameters, and
+zero generated impropers may be written as `improper_style none`. Always
+inspect interaction counts in `system.data` and the generated coefficients;
+a successful LAMMPS `run 0` alone does not establish force-field completeness.
 
 ### DREIDING — `"dreiding"`
 

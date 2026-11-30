@@ -90,6 +90,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **GAFF2 2.2.30 and AmberTools atom typing** — regenerated the complete
+  `gaff2.lt` from GAFF2 2.2.30 (Oct 2025), replacing the previous
+  GAFF2 2.11 (May 2016)-based snapshot, whose header omitted the version and
+  which included local `nu`/`nv` approximations. GAFF2 typing now uses a vendored AmberTools 26.0
+  `antechamber → bondtype → atomtype` chain with a pinned DEF hash, isolated
+  temporary execution, and no fallback to the old SMARTS rules. This also
+  supports molecules larger than the MDL 999-atom limit through MOL2 input.
+  The runtime is currently Linux x86-64; wheel tagging, installed-runtime
+  smoke tests, license notices, and source provenance are included. Charges
+  remain Gasteiger unless separately replaced. Missing per-system parameters,
+  including `parmchk2` candidates, are not silently adopted as new scientific
+  defaults and must be reviewed from the generated interaction counts.
 - **Built-in silica slabs go through the materials foundation** —
   `SubstrateSpec(builder=...)` slabs are recorded as stage-1 inorganic
   entries in `geometry.json` and typed in stage 2 by the registered
@@ -110,6 +122,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **GAFF and GAFF2 parameter-source separation** — the subsetting/fallback
+  path formerly read `gaff2.lt` for both force fields. GAFF now reads
+  `gaff.lt` and GAFF2 reads `gaff2.lt`, including the corresponding
+  moltemplate class names. Only the GAFF quartz-pipeline coefficient golden
+  was intentionally re-recorded; coordinates and energy references were not
+  rewritten to mask version differences.
 - **CLAYFF sigma** — CLAYFF publishes the well-minimum distance R0;
   the built-in table converted R0 to sigma twice, so CLAYFF Si/O sigmas
   were 2^(1/6) too small (e.g. Si 2.942 instead of 3.302 A, O 2.820
