@@ -49,7 +49,10 @@ FORCE_FIELD_DESCRIPTIONS = {
 
 # Central registry of per-force-field file/class mappings.
 # Single source of truth for the lt parameter file, moltemplate class to
-# inherit, and the RDlt .fdefn SMARTS file used for atom typing.
+# inherit, and (for SMARTS-typed force fields) the RDlt .fdefn file.
+# gaff2 declares typing_backend="ambertools" and is typed by the vendored
+# AmberTools chain instead of the SMARTS table, so its fdefn entry is None;
+# the key is kept for registry-shape compatibility.
 FORCE_FIELD_REGISTRY = {
     "oplsaa": {
         "lt_file": "oplsaa.lt",
@@ -69,7 +72,8 @@ FORCE_FIELD_REGISTRY = {
     "gaff2": {
         "lt_file": "gaff2.lt",
         "inherits": "GAFF2",
-        "fdefn": "gaff_lt.fdefn",
+        "fdefn": None,  # typed by AmberTools; no RDlt SMARTS table
+        "typing_backend": "ambertools",
     },
     "dreiding": {
         "lt_file": "dreiding.lt",

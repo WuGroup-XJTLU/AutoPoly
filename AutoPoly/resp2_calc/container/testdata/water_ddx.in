@@ -1,0 +1,17 @@
+memory 4 GB
+molecule {
+0 1
+O  0.000000  0.000000  0.117600
+H  0.000000  0.755453 -0.470400
+H  0.000000 -0.755453 -0.470400
+}
+set {
+  basis def2-tzvp
+  scf_type df
+  ddx true
+  ddx_model pcm
+  ddx_solvent toluene
+  ddx_radii_set uff
+}
+E, wfn = energy('m06-2x', return_wfn=True)
+oeprop(wfn, 'DIPOLE', title='X')

@@ -5,10 +5,10 @@ Standalone Monomer Generator for AutoPoly
 Generates polymer monomer templates from SMILES/chain molecules with
 automatic force field typing and LT file generation.
 
-This is a COMPLETELY STANDALONE implementation that:
-- Uses only RDKit for chemistry operations
-- Parses RDlt .fdefn files directly for SMARTS patterns
-- Does NOT depend on any AutoPoly internal classes
+This implementation:
+- Uses RDKit for chemistry operations
+- Parses RDlt .fdefn files for SMARTS-typed force fields
+- Delegates GAFF2 typing to the bundled AmberTools antechamber chain
 
 Key design decisions:
 - Atom typing happens on the CHAIN (before splitting) for correct chemical environment
@@ -42,12 +42,13 @@ CAP_H_MAP_START = 20000    # Starting map number for cap H atoms (chain ends)
 TERMINAL_DUMMY_ISOTOPE = 99  # Isotope to mark terminal dummy atoms (chain ends)
 GEOM_MAP_PROP = "geom_map"  # Atom property holding the chain-level map number
 
-# Force field -> RDlt .fdefn SMARTS file (located in extern/rdlt_data/)
+# Force field -> RDlt .fdefn SMARTS file (located in extern/rdlt_data/).
+# GAFF2 is typed by the vendored AmberTools antechamber backend, not SMARTS.
 FORCE_FIELD_FDEFN = {
     'oplsaa': 'opls_lt_2024.fdefn',  # OPLS-AA 2024 numbering (moltemplate 2.22.5)
     'lopls': 'lopls_lt.fdefn',
     'gaff': 'gaff_lt.fdefn',
-    'gaff2': 'gaff_lt.fdefn',
+    'gaff2': None,
     'dreiding': 'dreiding_lt.fdefn',
     'compass': 'compass_lt.fdefn',
 }
@@ -218,18 +219,16 @@ class AtomMapTracker:
 
 class SMARTSTyper:
     """
-    Assigns force field atom types by parsing RDlt .fdefn files directly.
+    Assigns force-field atom types.
 
-    This standalone implementation:
-    - Parses .fdefn files to extract SMARTS patterns
-    - Uses RDKit's ChemicalFeatures.BuildFeatureFactory()
-    - Matches patterns to assign atom types
-    - Supports OPLS-AA, GAFF, and GAFF2 force fields
+    GAFF, OPLS-AA, LOPLS, DREIDING, and COMPASS are typed by parsing RDlt
+    ``.fdefn`` files directly; GAFF2 is delegated to the bundled AmberTools
+    :class:`~AutoPoly.forcefields.amber_typing.AmberToolsTyper`.
     """
 
     def __init__(self, force_field: str = 'oplsaa', verbose: bool = True):
         """
-        Initialize SMARTS typer.
+        Initialize the typer.
 
         Args:
             force_field: 'oplsaa', 'gaff', 'gaff2', 'lopls', 'dreiding', or 'compass'
@@ -237,6 +236,26 @@ class SMARTSTyper:
         """
         self.force_field = force_field
         self.verbose = verbose
+        self._ambertools = None
+
+        # GAFF2 uses the official AmberTools antechamber/bondtype/atomtype
+        # chain; it must not initialize the legacy SMARTS factory.
+        if force_field == 'gaff2':
+            from ..forcefields.amber_typing import AmberToolsTyper
+
+            try:
+                self._ambertools = AmberToolsTyper(verbose=verbose)
+            except Exception as exc:
+                raise AtomTypingError(
+                    "Failed to initialize the bundled AmberTools GAFF2 "
+                    f"typer: {exc}"
+                ) from exc
+            self.fdef_path = None
+            self.factory = None
+            self.charge_dict = self._ambertools.charge_dict
+            if verbose:
+                logger.info("GAFF2 typing delegated to bundled AmberTools")
+            return
 
         # Locate .fdefn file for this force field
         module_dir = Path(__file__).parent.parent
@@ -292,12 +311,14 @@ class SMARTSTyper:
 
     def assign_atom_types(self, mol: Chem.Mol) -> Chem.Mol:
         """
-        Assign force field atom types using SMARTS patterns with priority-based matching.
+        Assign force-field atom types.
 
-        Uses priority-based matching where higher family numbers indicate more
-        specific patterns that should take precedence. This ensures ring-variant
-        types (ni, nj, nq, etc.) only match atoms actually in small rings, while
-        generic types (nh, n3, etc.) match atoms in regular environments.
+        GAFF2 delegates to the bundled AmberTools typer.  The other force
+        fields use priority-based SMARTS matching where higher family numbers
+        indicate more specific patterns that should take precedence. This
+        ensures ring-variant types (ni, nj, nq, etc.) only match atoms
+        actually in small rings, while generic types (nh, n3, etc.) match
+        atoms in regular environments.
 
         IMPORTANT: This should be called on the CHAIN molecule before splitting,
         so atoms have the correct chemical environment for typing.
@@ -311,6 +332,14 @@ class SMARTSTyper:
         Raises:
             AtomTypingError: If typing fails
         """
+        if self._ambertools is not None:
+            try:
+                return self._ambertools.assign_atom_types(mol)
+            except Exception as exc:
+                raise AtomTypingError(
+                    f"GAFF2 atom typing failed: {exc}"
+                ) from exc
+
         try:
             # Get features from feature factory
             features = self.factory.GetFeaturesForMol(mol)

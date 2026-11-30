@@ -8,9 +8,11 @@ Force-field assignment on top of stored geometry:
     geometry/geometry.json + force_field ──▶ build/<ff>/*.lt + units.json
 
 Typing is graph-based: the full chain molecule is rebuilt from the stored
-mapped SMILES (no coordinates needed), typed with priority-based SMARTS
-matching, and charges are assigned (Gasteiger for GAFF/GAFF2 — computed on
-the full chain, and on each small molecule — .fdefn charge tables otherwise).
+mapped SMILES (no coordinates needed), typed by the force-field backend
+(priority-based SMARTS tables for GAFF/OPLS/etc.; the bundled AmberTools
+``antechamber`` chain for GAFF2), and charges are assigned (Gasteiger for
+GAFF/GAFF2 — computed on the full chain, and on each small molecule —
+.fdefn charge tables otherwise).
 Every stored variant atom carries its chain atom-map number, so types/charges
 transfer by lookup — variant atoms *are* chain atoms.
 

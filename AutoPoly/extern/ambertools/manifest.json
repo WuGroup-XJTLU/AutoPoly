@@ -1,0 +1,70 @@
+{
+  "schema": "autopoly.ambertools_bundle/1",
+  "ambertools_version": "26.0",
+  "platform": "linux-x86_64",
+  "atomtype_gff2_def_sha256": "7a076ac2e667ab87057befc7a5985be4cead83e01ff5d2d3dab9f1d65bff637e",
+  "files": {
+    "bin/wrapped_progs/antechamber": {
+      "sha256": "de3a547adb696868c7622554863868671d1e5f6b9f271faa46af47a44dbff998",
+      "size": 254664,
+      "executable": true,
+      "mode": "0755"
+    },
+    "bin/atomtype": {
+      "sha256": "1135c1f4347fe3f01538c8d5370e6d9fc0387317eea3277921aa0e63634f3a6e",
+      "size": 113056,
+      "executable": true,
+      "mode": "0755"
+    },
+    "bin/bondtype": {
+      "sha256": "8f081616ea046992d950d79f278be5fdf7322c686d518ee5790ea01786d680b6",
+      "size": 98856,
+      "executable": true,
+      "mode": "0755"
+    },
+    "lib/libcifparse.so": {
+      "sha256": "1be7f2c480d2a070ffd4aaa6af2168265006114cfde7df2b090ab54c8812e303",
+      "size": 93608,
+      "executable": true,
+      "mode": "0755"
+    },
+    "dat/antechamber/APS.DAT": {
+      "sha256": "cd0fb9a9714daf61ccacb09c3d12abb1d17371270816414588c11e07bac24de1",
+      "size": 3440,
+      "executable": false,
+      "mode": "0644"
+    },
+    "dat/antechamber/ATOMTYPE_GFF2.DEF": {
+      "sha256": "7a076ac2e667ab87057befc7a5985be4cead83e01ff5d2d3dab9f1d65bff637e",
+      "size": 17916,
+      "executable": false,
+      "mode": "0644"
+    },
+    "dat/antechamber/CORR_NAME_TYPE.DAT": {
+      "sha256": "f7138c8d5d9a10ab02c577be76597201212465da3711dbfc34861f7d5d81f968",
+      "size": 1445,
+      "executable": false,
+      "mode": "0644"
+    }
+  },
+  "licenses": {
+    "licenses/AmberTools-LICENSE": {
+      "sha256": "f1bf780f315ba25c524c2e2f579695efa64ca4786bba9d95367419481bf70969",
+      "size": 37564,
+      "executable": false,
+      "mode": "0644"
+    },
+    "licenses/cifparse-README": {
+      "sha256": "19800db34587fd7375d52dd5a74b861d6b76b543dd4d2e8a71ca4b90ac84a26d",
+      "size": 910,
+      "executable": false,
+      "mode": "0644"
+    },
+    "licenses/SOURCE.md": {
+      "sha256": "2d5e43da65623e1adae191f2fd905a8a965d73f37c839881c34c30a6accbcc7d",
+      "size": 2049,
+      "executable": false,
+      "mode": "0644"
+    }
+  }
+}
