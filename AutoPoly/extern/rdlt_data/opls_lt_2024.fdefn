@@ -641,6 +641,13 @@ DefineFeature @atom:230 [$([CH0D4]([N][C]=[O]))]
 Family 67CT
 EndFeature
 
+# H on C alpha to amide/imide/urea/carbamate N. Reuses the existing OPLS-AA
+# "H on carbon bonded to N" type 911 (no new parameters); the N-alkyl carbon
+# types above (242-246) otherwise leave these hydrogens untyped.
+DefineFeature @atom:911 [$([#1][CD4][ND3][CD3]=[O])]
+Family 30HC_AMIDE_NCH
+EndFeature
+
 # =============================================================================
 # CARBOXYLIC ACIDS (types 267-270)
 # =============================================================================

@@ -16,7 +16,7 @@ AutoPoly supports six built-in force fields plus an optional OpenFF backend. Pas
 
 ### OPLS-AA — `"oplsaa"`
 
-The safe default for organic systems. Extensively parameterized and validated, with wide coverage of organic functional groups and a large literature base. Best for commodity polymers (PE, PP, PS), organic liquids, and biomolecules.
+The safe default for organic systems. Extensively parameterized and validated, with wide coverage of organic functional groups and a large literature base. Best for commodity polymers (PE, PP, PS), organic liquids, and biomolecules. The bundled OPLS-AA 2024 table also covers hydrogens on sp3 carbons adjacent to amide, imide, urea, and carbamate nitrogen using the existing OPLS-AA type 911.
 
 *Citation: Jorgensen et al., J. Am. Chem. Soc. 1996, 118, 11225–11236.*
 

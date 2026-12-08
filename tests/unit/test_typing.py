@@ -137,6 +137,50 @@ class TestTyping:
         # OPLS-AA alkane charges from the .fdefn table (methyl C is non-zero)
         assert any(abs(q) > 1e-6 for _, _, q in rows)
 
+    @pytest.mark.parametrize(
+        "smiles,n_alpha_h",
+        [
+            ("CCNC(=O)C", 2),
+            ("CNC(=O)C", 3),
+            ("CCN(CC)C(=O)C", 4),
+        ],
+    )
+    def test_oplsaa_amide_n_alkyl_h_types(self, smiles, n_alpha_h):
+        """H on the C adjacent to amide/urea N use OPLS-AA type 911."""
+        mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
+        typer = SMARTSTyper("oplsaa", verbose=False)
+        typer.assign_atom_types(mol)
+
+        types = []
+        for atom in mol.GetAtoms():
+            assert atom.HasProp("AtomType"), (
+                f"atom {atom.GetIdx()} ({atom.GetSymbol()}) is untyped"
+            )
+            types.append(atom.GetProp("AtomType"))
+
+        assert types.count("@atom:911") == n_alpha_h
+        charge = sum(typer.charge_dict.get(t, 0.0) for t in types)
+        assert charge == pytest.approx(0.0, abs=1e-6)
+
+    def test_oplsaa_pu_fragment_has_no_placeholder_hydrogens(self, tmp_path):
+        """Carbamate N-alkyl C-H in a PU fragment type as 911, not '@atom:h'."""
+        system = System(out=str(tmp_path / "out"))
+        fragment = Molecule(
+            Count=1,
+            Smiles="COCCCCOC(=O)NCCCCCCNC(=O)OC",
+            Name="pu_frag",
+        )
+        geom = GeometryBuilder(
+            system, "pu_frag", GeometryConfig(use_mc_chain_growth=False)
+        ).build([fragment])
+        UnitTyper(geom.dir, "oplsaa").type()
+
+        build_dir = Path(geom.dir).parent / "build" / "oplsaa"
+        types = Counter(row[1] for row in _lt_atom_types(build_dir / "pu_frag.lt"))
+        assert types["@atom:h"] == 0
+        assert types["@atom:911"] == 4
+        assert types["@atom:244"] == 2
+
     def test_multi_ff_typing_from_one_geometry(self, tmp_path):
         """One geometry can be typed under multiple force fields."""
         geom = _build_geometry(tmp_path)

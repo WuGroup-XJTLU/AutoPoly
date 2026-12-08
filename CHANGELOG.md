@@ -110,6 +110,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **OPLS-AA amide N-alkyl hydrogen typing** — hydrogens on sp3 carbons adjacent to amide, imide, urea, or carbamate nitrogen now use the existing OPLS-AA type 911 instead of falling back to the invalid element placeholder `@atom:h`. This restores polyurethane/urea segment typing without adding force-field parameters.
 - **CLAYFF sigma** — CLAYFF publishes the well-minimum distance R0;
   the built-in table converted R0 to sigma twice, so CLAYFF Si/O sigmas
   were 2^(1/6) too small (e.g. Si 2.942 instead of 3.302 A, O 2.820

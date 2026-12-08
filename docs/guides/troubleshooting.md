@@ -99,6 +99,10 @@ Causes and fixes:
 
 Inspect the `.lt` files in the output's `moltemplate/` directory — the terminal output names the file and line of the syntax error.
 
+### No bond types defined for the bond between atoms
+
+This usually means one atom fell back to an element placeholder such as `@atom:h` instead of receiving a force-field type. Search the generated `build/<force_field>/*.lt` files for that placeholder, then check whether the corresponding chemistry is covered by the selected force field's SMARTS table. Placeholder types are not valid moltemplate force-field types, so bond, angle, and dihedral lookup fails.
+
 ## Installation Issues
 
 ### ImportError: no module named 'AutoPoly'
