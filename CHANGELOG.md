@@ -134,6 +134,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Master random seed for the three-stage pipeline** — `generate(rng_seed=...)`
+  now derives independent, stable sub-seeds for conformer embedding, MC
+  chain growth, box packing, and built-in slab construction through a
+  `SeedPlan`. Explicit `GeometryConfig.conformer_seed`,
+  `GeometryConfig.rng_seed`, and `SubstrateSpec.slab_seed` values take
+  precedence over the derived ones; seeded MC/geometry runs no longer
+  modify NumPy's global RNG state. `grid` remains deterministic, and
+  polymer tacticity (`atactic`/`isotactic` Python `random`) is outside
+  this master seed.
 - **GAFF2 parameters updated to 2.2.30** (Oct 2025; was 2.11 from
   May 2016) — `gaff2.lt` is regenerated from the GAFF2 2.2.30 `gaff2.dat`.
   GAFF2 systems get the new parameter values. (Contributed in #8.)

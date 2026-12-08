@@ -97,7 +97,8 @@ class MolecularPlacementMC:
         self,
         box_bounds: Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]],
         collision_detector: Optional[CollisionDetector] = None,
-        max_attempts: int = 10000
+        max_attempts: int = 10000,
+        rng: Any = None,
     ):
         """
         Initialize the molecular placement MC sampler.
@@ -106,9 +107,12 @@ class MolecularPlacementMC:
             box_bounds: Simulation box as ((xmin, xmax), (ymin, ymax), (zmin, zmax))
             collision_detector: Optional CollisionDetector. If None, creates one.
             max_attempts: Maximum placement attempts per molecule/polymer
+            rng: Optional NumPy Generator. None uses the legacy global
+                ``np.random`` stream.
         """
         self.box_bounds = box_bounds
         self.max_attempts = max_attempts
+        self.rng = np.random if rng is None else rng
 
         if collision_detector is None:
             # Estimate cell size from box dimensions
@@ -140,9 +144,9 @@ class MolecularPlacementMC:
         ymin, ymax = self.box_bounds[1]
         zmin, zmax = self.box_bounds[2]
 
-        x = np.random.uniform(xmin + margin, xmax - margin)
-        y = np.random.uniform(ymin + margin, ymax - margin)
-        z = np.random.uniform(zmin + margin, zmax - margin)
+        x = self.rng.uniform(xmin + margin, xmax - margin)
+        y = self.rng.uniform(ymin + margin, ymax - margin)
+        z = self.rng.uniform(zmin + margin, zmax - margin)
 
         return np.array([x, y, z])
 
@@ -155,7 +159,7 @@ class MolecularPlacementMC:
         Returns:
             Tuple of (3x3 rotation matrix, (angle_deg, ax, ay, az))
         """
-        R = random_rotation_matrix()
+        R = random_rotation_matrix(self.rng)
         axis_angle = rotation_matrix_to_axis_angle(R)
         return R, axis_angle
 

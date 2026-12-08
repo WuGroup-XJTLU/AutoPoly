@@ -44,6 +44,28 @@ Set `use_mc_chain_growth=False` in the `GeometryConfig` to place whole chains ri
 
 Boxes are sized from SAW scaling — `N^0.6 × bond_length` for a chain of `N` monomers — combined with the target `monomer_density`, rather than the fully extended chain length. This produces compact, realistic boxes at low initial density, leaving room for overlap-free placement before NPT compression.
 
+## Reproducibility
+
+Pass `rng_seed=` to `generate()` to control every stochastic stream in the
+three-stage pipeline. The master seed is split into fixed, independent
+sub-seeds for conformer embedding (RDKit ETKDG), MC chain growth, box
+packing, and built-in substrate slab construction; changing how many random
+numbers one stage draws cannot shift another stage's sequence.
+
+Stage-level values override the derived sub-seeds:
+`GeometryConfig(conformer_seed=...)`, `GeometryConfig(rng_seed=...)`, and
+`SubstrateSpec(slab_seed=...)` keep their explicit values. Without a master
+seed, each stage keeps its previous behavior (unseeded global streams, with
+conformer embedding defaulting to seed 42).
+
+`strategy="grid"` has no random component and is unaffected by `rng_seed`.
+Polymer tacticity (`atactic`/`isotactic`, Python `random`) is not controlled
+by this master seed yet.
+
+```python
+generate(system, "polymer_mc", [polymer], rng_seed=2026)
+```
+
 ## Tuning guide
 
 | Symptom | Knob |

@@ -259,6 +259,99 @@ class TestRotationFunctions:
         assert np.isclose(np.linalg.det(R), 1.0, atol=1e-10)
 
 
+def _state_snapshot():
+    return np.random.get_state()
+
+
+def _assert_state_equal(before, after):
+    assert before[0] == after[0]
+    assert np.array_equal(before[1], after[1])
+    assert before[2:] == after[2:]
+
+
+class TestInjectedRNG:
+    """Optional Generator injection leaves the legacy global stream alone."""
+
+    def test_random_rotation_matrix_reproducible(self):
+        a = random_rotation_matrix(np.random.default_rng(5))
+        b = random_rotation_matrix(np.random.default_rng(5))
+        assert np.allclose(a, b)
+
+    def test_random_rotation_matrix_global_untouched(self):
+        np.random.seed(4321)
+        before = _state_snapshot()
+        random_rotation_matrix(np.random.default_rng(5))
+        _assert_state_equal(before, _state_snapshot())
+
+    def test_align_vectors_reproducible_and_global_safe(self):
+        v = np.array([1.0, 0.0, 0.0])
+        np.random.seed(4321)
+        before = _state_snapshot()
+        a = rotation_matrix_align_vectors(
+            v, v, rng=np.random.default_rng(3)
+        )
+        b = rotation_matrix_align_vectors(
+            v, v, rng=np.random.default_rng(3)
+        )
+        assert np.allclose(a, b)
+        _assert_state_equal(before, _state_snapshot())
+
+    def test_molecular_placement_reproducible_and_global_safe(self):
+        bounds = ((-50, 50), (-50, 50), (-50, 50))
+        np.random.seed(4321)
+        before = _state_snapshot()
+
+        def draw():
+            placer = MolecularPlacementMC(
+                bounds, max_attempts=100, rng=np.random.default_rng(9)
+            )
+            return (
+                placer.random_position(margin=2.0),
+                placer.random_orientation()[0],
+            )
+
+        first, second = draw(), draw()
+        assert np.allclose(first[0], second[0])
+        assert np.allclose(first[1], second[1])
+        _assert_state_equal(before, _state_snapshot())
+
+    def test_chain_growth_reproducible_and_global_safe(self):
+        bounds = ((-100, 100), (-100, 100), (-100, 100))
+        template = MonomerTemplate(
+            lt_file="test.lt",
+            monomer_name="monomer_test_i",
+            monomer_type="middle",
+            atoms=[
+                AtomData("C1", "C", np.array([0.0, 0.0, 0.0]), "81", 0.0),
+                AtomData("C2", "C", np.array([1.5, 0.0, 0.0]), "81", 0.0),
+            ],
+            left_conn_coords=np.array([0.0, 0.0, 0.0]),
+            right_conn_coords=np.array([1.5, 0.0, 0.0]),
+            left_conn_id="C1",
+            right_conn_id="C2",
+        )
+
+        def grow(seed):
+            chain_mc = ChainGrowthMC(
+                CollisionDetector(bounds, cell_size=5.0),
+                max_attempts=1000, rng=np.random.default_rng(seed),
+            )
+            return chain_mc.grow_chain_from_templates(
+                [template, template], chain_id=0
+            )
+
+        np.random.seed(4321)
+        before = _state_snapshot()
+        first, second = grow(13), grow(13)
+        _assert_state_equal(before, _state_snapshot())
+        assert [p.position.tolist() for p in first] == [
+            p.position.tolist() for p in second
+        ]
+        assert [p.rotation_axis_angle for p in first] == [
+            p.rotation_axis_angle for p in second
+        ]
+
+
 class TestParseAtomLine:
     """Tests for _parse_atom_line function."""
 

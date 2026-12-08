@@ -311,17 +311,24 @@ def rotation_matrix_from_axis_angle(axis: np.ndarray, angle_rad: float) -> np.nd
     ])
 
 
-def rotation_matrix_align_vectors(v1: np.ndarray, v2: np.ndarray) -> np.ndarray:
+def rotation_matrix_align_vectors(
+    v1: np.ndarray,
+    v2: np.ndarray,
+    rng: Any = None,
+) -> np.ndarray:
     """
     Create rotation matrix that aligns vector v1 to vector v2.
 
     Args:
         v1: Source vector
         v2: Target vector
+        rng: Optional NumPy Generator / RandomState-like object. None uses
+            the legacy global ``np.random`` stream.
 
     Returns:
         3x3 rotation matrix R such that R @ v1 is parallel to v2
     """
+    random = np.random if rng is None else rng
     v1 = v1 / np.linalg.norm(v1)
     v2 = v2 / np.linalg.norm(v2)
 
@@ -331,7 +338,7 @@ def rotation_matrix_align_vectors(v1: np.ndarray, v2: np.ndarray) -> np.ndarray:
     # For nearly parallel vectors, add small perturbation for numerical stability
     if dot > 0.9999:
         # Add tiny random perturbation to break symmetry and avoid numerical issues
-        perturbation = np.random.randn(3) * 1e-6
+        perturbation = random.standard_normal(3) * 1e-6
         v2_perturbed = v2 + perturbation
         v2_perturbed = v2_perturbed / np.linalg.norm(v2_perturbed)
         dot = np.dot(v1, v2_perturbed)
@@ -407,18 +414,23 @@ def rotation_matrix_to_axis_angle(R: np.ndarray) -> Tuple[float, float, float, f
     return (angle_deg, axis[0], axis[1], axis[2])
 
 
-def random_rotation_matrix() -> np.ndarray:
+def random_rotation_matrix(rng: Any = None) -> np.ndarray:
     """
     Generate a uniformly distributed random rotation matrix.
 
     Uses the algorithm from Graphics Gems III for uniform random rotations
     based on quaternion sampling.
 
+    Args:
+        rng: Optional NumPy Generator / RandomState-like object. None uses
+            the legacy global ``np.random`` stream.
+
     Returns:
         3x3 rotation matrix
     """
     # Generate uniform random quaternion
-    u1, u2, u3 = np.random.random(3)
+    random = np.random if rng is None else rng
+    u1, u2, u3 = random.random(3)
 
     q = np.array([
         np.sqrt(1 - u1) * np.sin(2 * np.pi * u2),
@@ -464,7 +476,8 @@ class ChainGrowthMC:
         bond_angle_min: float = 95.0,
         bond_angle_max: float = 150.0,
         intrachain_exclude_neighbors: int = 2,
-        junction_bond_length: float = 1.54
+        junction_bond_length: float = 1.54,
+        rng: Any = None,
     ):
         """
         Initialize the chain growth Monte Carlo sampler.
@@ -486,6 +499,8 @@ class ChainGrowthMC:
                                          placed this far beyond the previous right
                                          connection (previously it was placed exactly
                                          ON it, giving zero-length junction bonds).
+            rng: Optional NumPy Generator. None uses the legacy global
+                ``np.random`` stream.
         """
         self.collision_detector = collision_detector
         self.max_attempts = max_attempts
@@ -493,6 +508,7 @@ class ChainGrowthMC:
         self.bond_angle_max = bond_angle_max
         self.intrachain_exclude_neighbors = intrachain_exclude_neighbors
         self.junction_bond_length = junction_bond_length
+        self.rng = np.random if rng is None else rng
         self.templates: Dict[str, MonomerTemplate] = {}
 
     def load_monomer_template(self, lt_file: str) -> MonomerTemplate:
@@ -554,7 +570,9 @@ class ChainGrowthMC:
 
         # Align bond_vector with incoming_direction
         # (incoming_dir already includes bond angle and dihedral from _apply_bond_angle_bend)
-        R_align = rotation_matrix_align_vectors(bond_vec, incoming_dir)
+        R_align = rotation_matrix_align_vectors(
+            bond_vec, incoming_dir, rng=self.rng
+        )
 
         # Apply additional dihedral rotation only if provided (legacy compatibility)
         if dihedral_angle != 0.0:
@@ -578,7 +596,7 @@ class ChainGrowthMC:
             Bond angle in radians (C-C-C angle between consecutive monomers)
         """
         # Uniform random sampling within range
-        angle_deg = np.random.uniform(self.bond_angle_min, self.bond_angle_max)
+        angle_deg = self.rng.uniform(self.bond_angle_min, self.bond_angle_max)
         return np.radians(angle_deg)
 
     def _apply_bond_angle_bend(
@@ -765,7 +783,7 @@ class ChainGrowthMC:
         """Place the first monomer with random orientation."""
         for _ in range(self.max_attempts):
             # Random orientation
-            R = random_rotation_matrix()
+            R = random_rotation_matrix(self.rng)
 
             # Transform coordinates
             coords = template.get_all_coords()
@@ -847,7 +865,7 @@ class ChainGrowthMC:
             # 2. Sample dihedral angle — uniform sampling for generic SAW.
             # Uniform dihedral + excluded volume naturally produces the correct
             # Flory exponent (ν ≈ 0.588) for self-avoiding walks.
-            dihedral = np.random.uniform(0, 2 * np.pi)
+            dihedral = self.rng.uniform(0, 2 * np.pi)
 
             # 3. Construct incoming direction with bond angle bend
             incoming_dir = self._apply_bond_angle_bend(prev_bond_dir, bond_angle, dihedral)
