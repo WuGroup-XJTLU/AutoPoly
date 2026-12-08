@@ -27,7 +27,7 @@ jobs:
       run: |
         python -m pip install --upgrade pip
         pip install -e .
-        pip install pytest pytest-cov pytest-mock pytest-randomly hypothesis
+        pip install pytest pytest-cov pytest-mock pytest-randomly hypothesis build
 
     - name: Run tests with coverage
       run: |
@@ -39,3 +39,122 @@ jobs:
       with:
         file: ./coverage.xml
         fail_ci_if_error: false
+
+    - name: Build wheel and verify bundled GAFF2 runtime
+      if: matrix.python-version == '3.12'
+      run: |
+        rm -rf build dist AutoPoly.egg-info
+        python -m build
+        python - <<'PY'
+        import pathlib
+        import tarfile
+        import zipfile
+
+        runtime_files = (
+            "bin/wrapped_progs/antechamber",
+            "bin/atomtype",
+            "bin/bondtype",
+            "lib/libcifparse.so",
+            "dat/antechamber/APS.DAT",
+            "dat/antechamber/ATOMTYPE_GFF2.DEF",
+            "dat/antechamber/CORR_NAME_TYPE.DAT",
+        )
+        license_files = (
+            "licenses/AmberTools-LICENSE",
+            "licenses/cifparse-README",
+            "licenses/SOURCE.md",
+        )
+        executable_files = {
+            "bin/wrapped_progs/antechamber",
+            "bin/atomtype",
+            "bin/bondtype",
+            "lib/libcifparse.so",
+        }
+        all_files = runtime_files + license_files
+
+        wheels = sorted(pathlib.Path("dist").glob("*.whl"))
+        sdists = sorted(pathlib.Path("dist").glob("*.tar.gz"))
+        assert len(wheels) == 1, wheels
+        assert len(sdists) == 1, sdists
+        wheel = wheels[0]
+        assert wheel.name.endswith("-py3-none-manylinux_2_17_x86_64.whl"), wheel.name
+
+        with zipfile.ZipFile(wheel) as archive:
+            names = set(archive.namelist())
+            for rel in all_files:
+                assert f"AutoPoly/extern/ambertools/{rel}" in names, rel
+            for rel in license_files:
+                assert any(
+                    name.endswith(
+                        f"dist-info/licenses/AutoPoly/extern/ambertools/{rel}"
+                    )
+                    for name in names
+                ), rel
+
+            wheel_metadata = archive.read(
+                next(name for name in names if name.endswith(".dist-info/WHEEL"))
+            ).decode()
+            assert "Root-Is-Purelib: false" in wheel_metadata
+            assert "Tag: py3-none-manylinux_2_17_x86_64" in wheel_metadata
+
+            metadata = archive.read(
+                next(name for name in names if name.endswith(".dist-info/METADATA"))
+            ).decode()
+            assert (
+                "License-Expression: MIT AND GPL-3.0-or-later "
+                "AND LicenseRef-cifparse" in metadata
+            )
+            assert "Classifier: Operating System :: POSIX :: Linux" in metadata
+            assert "Operating System :: OS Independent" not in metadata
+
+            for rel in all_files:
+                info = archive.getinfo(f"AutoPoly/extern/ambertools/{rel}")
+                mode = (info.external_attr >> 16) & 0o777
+                expected = 0o755 if rel in executable_files else 0o644
+                assert mode == expected, (rel, oct(mode))
+
+        with tarfile.open(sdists[0]) as archive:
+            names = archive.getnames()
+            for rel in all_files:
+                assert any(
+                    name.endswith(f"/AutoPoly/extern/ambertools/{rel}")
+                    for name in names
+                ), rel
+
+        print("wheel and sdist packaging checks: OK")
+        PY
+
+        wheel="$(ls dist/*.whl)"
+        target="$(mktemp -d)"
+        smoke_dir="$(mktemp -d)"
+        trap 'rm -rf "$target" "$smoke_dir"' EXIT
+        python -m pip install --no-deps --target "$target" "$wheel"
+        cd "$smoke_dir"
+        env -u AMBERHOME PYTHONPATH="$target" python - <<'PY'
+        import os
+        from pathlib import Path
+
+        import AutoPoly
+
+        target = Path(os.environ["PYTHONPATH"]).resolve()
+        package = Path(AutoPoly.__file__).resolve()
+        assert target == package.parent or target in package.parents, (target, package)
+        assert "AMBERHOME" not in os.environ
+        assert (package.parent / "extern/ambertools/manifest.json").is_file()
+
+        from rdkit import Chem
+        from rdkit.Chem import AllChem
+        from AutoPoly.forcefields.amber_typing import AmberToolsTyper
+
+        mol = Chem.AddHs(Chem.MolFromSmiles("CCO"))
+        assert AllChem.EmbedMolecule(mol, randomSeed=42) == 0
+        AmberToolsTyper().assign_atom_types(mol)
+        counts = {}
+        for atom in mol.GetAtoms():
+            atom_type = atom.GetProp("AtomType")
+            assert atom_type.startswith("@atom:")
+            name = atom_type.split(":", 1)[1]
+            counts[name] = counts.get(name, 0) + 1
+        assert counts == {"c3": 2, "oh": 1, "hc": 3, "h1": 2, "ho": 1}, counts
+        print("installed-wheel GAFF2 typing smoke: OK")
+        PY

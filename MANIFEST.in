@@ -1,6 +1,8 @@
 # Bundled external resources required at runtime:
 #  - extern/moltemplate: moltemplate scripts, .lt force-field files, .prm files
 #  - extern/rdlt_data:   .fdefn SMARTS files, atom-type dicts (.pkl)
+#  - extern/ambertools:  linux-x86_64 AmberTools executables, GAFF2 data files,
+#                        bundle manifest, and license/provenance notices
 recursive-include AutoPoly/extern *
 
 # Docs / metadata in the sdist

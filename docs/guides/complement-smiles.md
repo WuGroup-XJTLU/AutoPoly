@@ -239,12 +239,12 @@ middle = "[*]C(F)(F)C([*])(F)F"
 last   = "[*]C(F)(F)C(F)(F)"
 ```
 
-**Polyisoprene (natural rubber)**
+**cis-1,4-Polyisoprene (PIP, natural rubber)**
 
 ```python
-first  = "CC(=C)C[*]"
-middle = "[*]CC([*])=CC"
-last   = "[*]CC(=C)C"
+first  = r"C/C(C)=C\C[*]"
+middle = r"[*]C/C(C)=C\C[*]"
+last   = r"[*]C/C(C)=C\C"
 ```
 
 **Poly(lactic acid) (PLA)** — condensation polymer with an ester backbone

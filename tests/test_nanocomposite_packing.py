@@ -123,6 +123,30 @@ def test_box_from_initial_density_and_loading(tmp_path):
     assert load["initial_matrix_density_gcm3"] == pytest.approx(0.3)
 
 
+def test_pure_polymer_melt_without_filler(tmp_path):
+    """nanocomposite_mc also packs a filler-free melt when asked explicitly."""
+    system = System(out=str(tmp_path / "out"))
+    res = generate(system, "melt", [Polymer(chain_num=2, sequence=PE)],
+                   force_field="oplsaa", strategy="nanocomposite_mc",
+                   box_size=None, run_moltemplate=False, rng_seed=11,
+                   packing=NanocompositePacking(
+                       initial_density=0.2, matrix_placement="regrow",
+                       seed=11))
+    report = res.report
+    assert len(res.records) == 2
+    assert [r.instance_name for r in res.records] == ["polymer_1",
+                                                      "polymer_2"]
+    assert report["box"]["sizing"].startswith("initial_density")
+    assert report["loading"]["n_fillers"] == {}
+    assert report["loading"]["initial_matrix_density_gcm3"] == pytest.approx(
+        0.2)
+    assert report["loading"]["filler_mass_amu"] == 0.0
+    assert report["min_distance"]["filler_filler"] is None
+    assert report["min_distance"]["filler_matrix"] is None
+    assert report["regrown_chains"] == ["polymer_1", "polymer_2"]
+    assert report["intrachain"]["overlapping_chains"] == 0
+
+
 def test_explicit_box_dims(tmp_path):
     system = System(out=str(tmp_path / "out"))
     res = generate(system, "b", [Polymer(chain_num=4, sequence=PE),

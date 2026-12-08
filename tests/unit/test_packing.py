@@ -121,6 +121,20 @@ class TestGridStrategy:
         result = get_strategy("grid").place(ctx)
         assert result.box_bounds[0] == (-50.0, 50.0)
 
+    def test_grid_ignores_rng_seed(self):
+        library = _library()
+        base = get_strategy("grid").place(_ctx(library))
+        seeded = get_strategy("grid").place(_ctx(library, rng_seed=123))
+        assert [r.lt_command for r in seeded.records] == [
+            r.lt_command for r in base.records
+        ]
+
+
+def _assert_numpy_state_equal(before, after):
+    assert before[0] == after[0]
+    assert np.array_equal(before[1], after[1])
+    assert before[2:] == after[2:]
+
 
 class TestRandomMCStrategy:
     def test_mc_placements_and_box(self):
@@ -137,6 +151,20 @@ class TestRandomMCStrategy:
         r1 = get_strategy("mc_random").place(_ctx(library, rng_seed=123))
         r2 = get_strategy("mc_random").place(_ctx(library, rng_seed=123))
         assert [r.lt_command for r in r1.records] == [r.lt_command for r in r2.records]
+
+    def test_mc_different_seed_changes_placements(self):
+        library = _library()
+        r1 = get_strategy("mc_random").place(_ctx(library, rng_seed=123))
+        r2 = get_strategy("mc_random").place(_ctx(library, rng_seed=124))
+        assert [r.lt_command for r in r1.records] != [
+            r.lt_command for r in r2.records
+        ]
+
+    def test_mc_seeded_placement_does_not_touch_global_rng(self):
+        np.random.seed(2468)
+        before = np.random.get_state()
+        get_strategy("mc_random").place(_ctx(_library(), rng_seed=123))
+        _assert_numpy_state_equal(before, np.random.get_state())
 
     def test_box_size_formula(self):
         """Box = max(density, chain-length, packing-volume) estimates."""

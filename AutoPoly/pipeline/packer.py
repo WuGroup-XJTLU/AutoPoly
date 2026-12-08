@@ -80,7 +80,9 @@ class BoxPacker:
             box_size: Explicit cubic box side (Angstrom); None = auto-size.
             mc_max_attempts: Max random placement attempts per instance.
             monomer_density: Target monomer density (monomers/A^3) for box sizing.
-            rng_seed: Optional seed for reproducible stochastic strategies.
+            rng_seed: Optional packing-stream seed for reproducible
+                      stochastic strategies. generate() passes the derived
+                      packing sub-seed here.
             run_moltemplate: Run moltemplate + post-processing (False = stop
                              after writing system.lt; useful for testing).
             substrate: Optional SubstrateSpec (required by the
@@ -354,7 +356,7 @@ class BoxPacker:
             slab_types=spec.slab_types,
             slab_charges=spec.slab_charges,
             slab_lj=spec.slab_lj,
-            seed=spec.slab_seed,
+            seed=spec.effective_slab_seed,
             pair_substyle=self._film_pair_substyle(force_field),
             bond_substyle=self._film_bond_substyle(force_field),
         )

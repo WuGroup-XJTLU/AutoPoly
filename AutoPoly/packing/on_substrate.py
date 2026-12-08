@@ -70,8 +70,8 @@ class OnSubstrateStrategy(PlacementStrategy):
             )
         reject_inorganic_units(ctx, self.name,
                                allow_substrate_slab=spec.is_builder)
-        if ctx.rng_seed is not None:
-            np.random.seed(ctx.rng_seed)
+        rng = (np.random.default_rng(ctx.rng_seed)
+               if ctx.rng_seed is not None else None)
 
         lx, ly, lz = self._resolve_box_dims(ctx, spec)
         zlo, zhi = -lz / 2.0, lz / 2.0
@@ -88,11 +88,13 @@ class OnSubstrateStrategy(PlacementStrategy):
         if spec.is_external or spec.is_builder:
             items.append(self._external_slab_item(spec, zlo))
         else:
-            self._place_model_substrate(ctx, spec, detector, box_bounds, items)
+            self._place_model_substrate(
+                ctx, spec, detector, box_bounds, items, rng
+            )
 
         film_bounds = (box_bounds[0], box_bounds[1], (film_zmin, zhi))
         placer = MolecularPlacementMC(
-            film_bounds, detector, ctx.mc_max_attempts
+            film_bounds, detector, ctx.mc_max_attempts, rng=rng
         )
         self._place_film(ctx, placer, film_bounds, items)
 
@@ -264,6 +266,7 @@ class OnSubstrateStrategy(PlacementStrategy):
         detector: CollisionDetector,
         box_bounds,
         items: list,
+        rng=None,
     ) -> None:
         substrate_units = [
             u for u in ctx.units.units
@@ -282,16 +285,16 @@ class OnSubstrateStrategy(PlacementStrategy):
 
         if spec.packing == "mc":
             self._place_substrate_mc(ctx, slab_bounds, detector,
-                                     substrate_units, items)
+                                     substrate_units, items, rng)
         else:
             self._place_substrate_grid(ctx, slab_bounds, detector,
                                        substrate_units, items)
 
     def _place_substrate_mc(self, ctx, slab_bounds, detector,
-                            substrate_units, items) -> None:
+                            substrate_units, items, rng=None) -> None:
         """Amorphous slab: MC placement restricted to the slab region."""
         placer = MolecularPlacementMC(
-            slab_bounds, detector, ctx.mc_max_attempts
+            slab_bounds, detector, ctx.mc_max_attempts, rng=rng
         )
         index = 0
         for unit in substrate_units:

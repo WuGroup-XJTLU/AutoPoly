@@ -7,8 +7,11 @@ name = "AutoPoly"
 version = "2.0.0"
 description = "Automated polymer generation and LAMMPS data-file preparation for molecular dynamics simulations"
 readme = "README.md"
-license = "MIT"
-license-files = ["license.md"]
+license = "MIT AND GPL-3.0-or-later AND LicenseRef-cifparse"
+license-files = [
+    "license.md",
+    "AutoPoly/extern/ambertools/licenses/*",
+]
 authors = [
     {name = "Zhenghao Wu", email = "zhenghao.wu95@gmail.com"},
 ]
@@ -28,7 +31,7 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "Topic :: Scientific/Engineering :: Chemistry",
     "Topic :: Scientific/Engineering :: Physics",
-    "Operating System :: OS Independent",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.8",
     "Programming Language :: Python :: 3.9",

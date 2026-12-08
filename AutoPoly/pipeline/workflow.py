@@ -18,10 +18,12 @@ generate() when a single force field one-shot run is all you need.
 Created on 2026-01-06
 @author: zwu
 """
+from dataclasses import replace
 from typing import List, Optional
 
 from ..core.system import logger
 from ..core.exceptions import ValidationError, WorkflowError
+from ..core.seeds import SeedPlan
 from ..models.molecule import Molecule
 from ..packing import AUTO_COUNT, PlacementResult, SubstrateSpec
 from .geometry import (
@@ -86,7 +88,14 @@ def generate(
             Defaults to 10000.
         monomer_density: Target monomer density (monomers/A^3) for MC box
             sizing. Defaults to 0.085.
-        rng_seed: Optional RNG seed for reproducible placement.
+        rng_seed: Optional master seed for reproducible conformer
+            embedding (stage 1), MC chain growth (stage 1), box packing
+            (stage 3), and built-in substrate slab construction. Each
+            stage derives its own stable sub-seed; explicit
+            ``GeometryConfig.conformer_seed``, ``GeometryConfig.rng_seed``,
+            and ``SubstrateSpec.slab_seed`` values take precedence over the
+            derived ones. Polymer tacticity (atactic/isotactic Python
+            ``random``) is not controlled by this seed.
         run_moltemplate: Run moltemplate at the end of stage 3.
             Defaults to True.
         substrate: Optional SubstrateSpec describing a physical substrate
@@ -137,8 +146,14 @@ def generate(
     try:
         logger.info("Starting LAMMPS data file generation using Moltemplate")
 
+        plan = SeedPlan(rng_seed)
+        geometry_config = _resolve_geometry_config(geometry_config, plan)
+        substrate = _resolve_substrate_seed(substrate, plan)
+
         fillers = [m for m in models if is_inorganic_component(m)]
         strategy = _resolve_strategy(strategy, substrate, subtract, fillers)
+        packing_seed = _resolve_packing_seed(strategy, packing, plan)
+        _log_effective_seeds(geometry_config, substrate, packing_seed)
         substrate_models = _resolve_substrate_models(substrate, box_dims)
         inorganic = _resolve_inorganic_components(substrate, box_dims)
 
@@ -169,7 +184,7 @@ def generate(
             box_size=box_size,
             mc_max_attempts=mc_max_attempts,
             monomer_density=monomer_density,
-            rng_seed=rng_seed,
+            rng_seed=packing_seed,
             run_moltemplate=run_moltemplate,
             substrate=substrate,
             subtract=subtract,
@@ -184,6 +199,86 @@ def generate(
         raise WorkflowError(
             f"Error in generate: {str(e)}"
         ) from e
+
+
+def _resolve_geometry_config(
+    config: Optional[GeometryConfig], plan: SeedPlan
+) -> Optional[GeometryConfig]:
+    """
+    Fill unset stage-1 seeds from the master plan without mutating config.
+
+    Explicit ``conformer_seed``/``rng_seed`` values win. Without a master
+    seed the caller's config (including a mock) is forwarded unchanged.
+    """
+    if plan.master_seed is None:
+        return config
+
+    conformer_seed = plan.seed_for("conformer")
+    geometry_seed = plan.seed_for("geometry")
+    if config is None:
+        return GeometryConfig(
+            conformer_seed=conformer_seed, rng_seed=geometry_seed
+        )
+    if not isinstance(config, GeometryConfig):
+        return config
+
+    updates = {}
+    if getattr(config, "conformer_seed", None) is None:
+        updates["conformer_seed"] = conformer_seed
+    if getattr(config, "rng_seed", None) is None:
+        updates["rng_seed"] = geometry_seed
+    return replace(config, **updates)
+
+
+def _resolve_substrate_seed(
+    substrate: Optional[SubstrateSpec], plan: SeedPlan
+) -> Optional[SubstrateSpec]:
+    """Fill a builder slab's unset seed from the master plan."""
+    if substrate is None or plan.master_seed is None:
+        return substrate
+    if not substrate.is_builder or substrate.slab_seed is not None:
+        return substrate
+    return replace(substrate, slab_seed=plan.seed_for("slab"))
+
+
+def _resolve_packing_seed(
+    strategy: str, packing: Optional[object], plan: SeedPlan
+) -> Optional[int]:
+    """
+    Effective packing seed: an explicit nanocomposite seed wins.
+
+    Only the ``nanocomposite_mc`` strategy reads ``packing.seed``; other
+    strategies keep the master-derived packing sub-seed.
+    """
+    if (strategy == "nanocomposite_mc" and packing is not None
+            and getattr(packing, "seed", None) is not None):
+        return packing.seed
+    return plan.seed_for("packing")
+
+
+def _log_effective_seeds(
+    config: Optional[GeometryConfig],
+    substrate: Optional[SubstrateSpec],
+    packing_seed: Optional[int],
+) -> None:
+    """Log the seeds actually handed to each stochastic stream."""
+    if isinstance(config, GeometryConfig):
+        conformer_seed = (config.conformer_seed
+                          if config.conformer_seed is not None else 42)
+        geometry_seed = config.rng_seed
+    elif config is None:
+        conformer_seed, geometry_seed = 42, None
+    else:
+        conformer_seed, geometry_seed = None, None
+
+    slab_seed = None
+    if substrate is not None and substrate.is_builder:
+        slab_seed = substrate.effective_slab_seed
+
+    logger.info(
+        "Effective seeds: conformer=%s geometry=%s packing=%s slab=%s",
+        conformer_seed, geometry_seed, packing_seed, slab_seed,
+    )
 
 
 def _resolve_strategy(

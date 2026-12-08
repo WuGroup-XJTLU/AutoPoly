@@ -590,6 +590,8 @@ Quick guide:
 
 **Note:** Gasteiger charges are assigned automatically for GAFF/GAFF2. For production runs, replace them with AM1-BCC or RESP charges in `system.in.charges`.
 
+**GAFF2 runtime:** GAFF2 parameters come from **GAFF2 2.2.30 (Oct 2025)** and atom typing uses the vendored **AmberTools 26.0** chain, so no system `AMBERHOME` is needed. This backend currently supports **Linux x86-64**. GAFF and GAFF2 now read separate `gaff.lt` and `gaff2.lt` parameter files. See the [force-field guide](https://wugroup-xjtlu.github.io/AutoPoly/guides/force-fields/) for missing-parameter checks and `AutoPoly/extern/ambertools/licenses/` for license and source-distribution restrictions.
+
 [Detailed comparison →](https://wugroup-xjtlu.github.io/AutoPoly/guides/force-fields/)
 
 ## Troubleshooting

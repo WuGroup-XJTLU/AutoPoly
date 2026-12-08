@@ -24,7 +24,7 @@ Key Features:
 
 Dependencies:
 - Moltemplate .lt files for monomer definitions
-- GAFF force field parameters (gaff.lt)
+- GAFF/GAFF2 force field parameters (gaff.lt for GAFF, gaff2.lt for GAFF2)
 - Standard library modules for file parsing
 
 Created on 2025-01-06
@@ -99,10 +99,10 @@ class GAFFAnalyzer:
         return atom_types
 
     def parse_gaff_lt_sections(self, gaff_file: str) -> Dict[str, List[str]]:
-        """Parse gaff.lt file into sections.
+        """Parse a GAFF/GAFF2 parameter file (gaff.lt or gaff2.lt) into sections.
 
         Args:
-            gaff_file: Path to gaff.lt file
+            gaff_file: Path to the parameter file
 
         Returns:
             Dict with section names as keys and list of lines as values:
@@ -441,21 +441,20 @@ class GAFFAnalyzer:
                                 used_dihedral_types: Set[str]) -> Tuple[List[str], List[str]]:
         """Filter dihedral coefficients and definitions with wildcard support.
 
-        GAFF states most torsions with wildcard end atoms, e.g.
-        '@dihedral:X-ca-ca-X @atom:* @atom:ca @atom:ca @atom:*' -- 634 of the
-        2112 dihedral definitions in gaff2.lt are of this form, and for many
-        molecules (benzene, every c3-c3 backbone) they are the *only* torsions
-        available. Exact string matching drops them all, so the subset must
-        match patterns the same way the improper filter does.
+        GAFF states many torsions with wildcard end atoms, e.g.
+        '@dihedral:X-ca-ca-X @atom:* @atom:ca @atom:ca @atom:*'. For many
+        molecules (benzene, every c3-c3 backbone) they are the *only*
+        torsions available. Exact string matching drops them all, so the
+        subset must match patterns the same way the improper filter does.
 
         Dihedrals also read the same forwards and backwards: the pattern
         'ca-ca-os-p5' describes the same torsion as 'p5-os-ca-ca'. Each
         candidate is therefore tested against the inferred type and its
         reverse.
 
-        Line order from gaff2.lt is preserved, so wildcard and specific rules
-        reach moltemplate in their original relative order and resolve exactly
-        as they would against the unfiltered file.
+        Line order from the source parameter file is preserved, so wildcard
+        and specific rules reach moltemplate in their original relative order
+        and resolve exactly as they would against the unfiltered file.
 
         Args:
             dihedral_coeff_lines: Lines from dihedral_coeff In Settings section
@@ -709,10 +708,10 @@ class GAFFAnalyzer:
 
     def _get_available_bond_types(self, gaff_file: str) -> Set[str]:
         """
-        Parse gaff.lt to get all available bond types.
+        Parse the parameter file to get all available bond types.
 
         Args:
-            gaff_file: Path to gaff.lt file
+            gaff_file: Path to gaff.lt or gaff2.lt
 
         Returns:
             Set of available bond type strings (normalized alphabetically)
@@ -816,47 +815,61 @@ class GAFFAnalyzer:
                 continue
             f.write(f"{line}")
 
-    # Class name declared by the source parameter file (gaff2.lt).
-    SOURCE_CLASS_NAME = "GAFF2"
+    @staticmethod
+    def _read_declared_class(gaff_src: str) -> Optional[str]:
+        """Return the moltemplate class name declared by a parameter file.
+
+        The declaration is the first non-comment line of the form "CLASS {"
+        (e.g. "GAFF {" in gaff.lt or "GAFF2 {" in gaff2.lt).
+        """
+        with open(gaff_src, 'r') as f:
+            for line in f:
+                stripped = line.strip()
+                if not stripped or stripped.startswith('#'):
+                    continue
+                if stripped.endswith('{') and ' ' not in stripped[:-1].strip():
+                    return stripped[:-1].strip()
+        return None
 
     def _install_full_fallback(self, gaff_src: str) -> None:
         """Install the unfiltered parameter file when subsetting is not possible.
 
         The fallback has to satisfy the same contract the monomer .lt files were
         written against (see write_lt_header / FORCE_FIELD_REGISTRY): a
-        force_field="gaff" monomer says 'import "gaff.lt"' and 'inherits GAFF'.
-        Neither matches the source, because gaff2.lt is used for both GAFF and
-        GAFF2 (atom typing uses GAFF2 types) and it declares "GAFF2 {". Copying
-        it under its own name leaves the build unable to resolve the import or
-        the class, so the file is written under the name the monomers import
-        with its class declaration renamed to the one they inherit.
+        force_field="gaff" monomer says 'import "gaff.lt"' and 'inherits GAFF',
+        while a force_field="gaff2" monomer says 'import "gaff2.lt"' and
+        'inherits GAFF2'. The file is therefore written under the name the
+        monomers import. If the source file declares a different class name
+        than the registry's "inherits" entry, the class declaration is renamed
+        so the build can resolve both the import and the inheritance.
 
         Args:
-            gaff_src: Path to the full source parameter file (gaff2.lt).
+            gaff_src: Path to the registry-selected full parameter file.
 
         Raises:
             GenerationError: If the source file is missing.
         """
         if not Path(gaff_src).exists():
             raise GenerationError(
-                f"GAFF force field file not found: {gaff_src}. "
+                f"GAFF/GAFF2 force field file not found: {gaff_src}. "
                 f"Please ensure {Path(gaff_src).name} is installed in moltemplate/"
             )
 
         entry = FORCE_FIELD_REGISTRY[self.force_field]
         dst = Path(self.path_cwd) / entry["lt_file"]
         dst_class = entry["inherits"]
+        source_class = self._read_declared_class(gaff_src) or dst_class
 
         # A previous run can leave this name as a symlink to gaff_subset.lt;
         # copying onto it would write through the link instead of replacing it.
         if dst.is_symlink() or dst.exists():
             dst.unlink()
 
-        if dst_class == self.SOURCE_CLASS_NAME:
+        if dst_class == source_class:
             shutil.copy(gaff_src, str(dst))
         else:
-            open_brace = f"{self.SOURCE_CLASS_NAME} {{"
-            close_comment = f"}} # {self.SOURCE_CLASS_NAME}"
+            open_brace = f"{source_class} {{"
+            close_comment = f"}} # {source_class}"
             with open(gaff_src, 'r') as fin, open(dst, 'w') as fout:
                 for line in fin:
                     if line.startswith(open_brace):
@@ -870,31 +883,36 @@ class GAFFAnalyzer:
                     f"(class {dst_class})")
 
     def create_gaff_subset(self, model=None, monomer_files: Optional[List[str]] = None) -> None:
-        """Create a subset of GAFF parameters based on the models.
+        """Create a subset of GAFF/GAFF2 parameters based on the models.
 
         This method analyzes the topology used in the monomer files and
-        creates a filtered version of gaff.lt containing only the parameters
+        creates a filtered version of the force field's parameter file
+        (gaff.lt for GAFF, gaff2.lt for GAFF2) containing only the parameters
         relevant to those specific bond/angle/dihedral/improper types.
 
         Process:
             1. Extract monomer file paths from model
             2. Extract actual bond types from monomer files
             3. Build bond graphs and infer angle/dihedral/improper types
-            4. Parse the full gaff.lt file into sections
+            4. Parse the full parameter file into sections
             5. Filter each section to keep only used parameter types
-            6. Write gaff_subset.lt to working directory and symlink to gaff.lt
+            6. Write gaff_subset.lt to working directory and symlink to the
+               registered lt_file (gaff.lt or gaff2.lt)
 
-        Falls back to full gaff.lt if no parameters found or errors occur.
+        Falls back to the full parameter file if no parameters found or
+        errors occur.
 
         Args:
             model: Model object containing sequence information with monomer file names
             monomer_files: Explicit list of monomer .lt file paths (takes
                 precedence over model-derived paths)
         """
-        # Determine source file based on force field
-        # Use GAFF2 for both "gaff" and "gaff2" force fields since atom typing uses GAFF2 types
-        # (assigned outside the try so the fallback handler can always read it)
-        gaff_src = str(Path(self.path_master) / "moltemplate" / "force_fields" / "gaff2.lt")
+        # Use this force field's own parameter file, as recorded in the
+        # registry: gaff.lt for GAFF and gaff2.lt for GAFF2. (assigned outside
+        # the try so the fallback handler can always read it)
+        entry = FORCE_FIELD_REGISTRY[self.force_field]
+        gaff_src = str(Path(self.path_master) / "moltemplate" / "force_fields"
+                       / entry["lt_file"])
 
         try:
             # Use gaff_subset.lt as output for both (symlink will handle naming)
@@ -903,7 +921,7 @@ class GAFFAnalyzer:
             # Check if source file exists
             if not Path(gaff_src).exists():
                 raise GenerationError(
-                    f"GAFF force field file not found: {gaff_src}. "
+                    f"GAFF/GAFF2 force field file not found: {gaff_src}. "
                     f"Please ensure {Path(gaff_src).name} is installed in moltemplate/"
                 )
 
@@ -989,8 +1007,8 @@ class GAFFAnalyzer:
             logger.info(f"  Found {len(used_dihedral_types)} unique dihedral types")
             logger.info(f"  Found {len(used_improper_types)} unique improper types")
 
-            # Step 5: Parse gaff.lt
-            logger.info("  Parsing gaff.lt structure...")
+            # Step 5: Parse the parameter file
+            logger.info("  Parsing the parameter file structure...")
             sections = self.parse_gaff_lt_sections(gaff_src)
 
             # Step 6: Filter each section
@@ -1038,7 +1056,7 @@ class GAFFAnalyzer:
 
             with open(gaff_dst, 'w') as f:
                 # Header
-                ff_name = "GAFF2" if self.force_field == "gaff2" else "GAFF"
+                ff_name = entry["inherits"]
                 f.write(f"# {ff_name} Force Field Subset\n")
                 f.write(f"# Generated by AutoPoly from {gaff_src}\n")
                 f.write(f"# Atom types used: {', '.join(sorted(atom_types))}\n")
@@ -1106,7 +1124,7 @@ class GAFFAnalyzer:
                     self._write_section_lines(f, sections['init'])
                     f.write("  } #end of init parameters\n\n")
 
-                ff_name = "GAFF2" if self.force_field == "gaff2" else "GAFF"
+                ff_name = entry["inherits"]
                 f.write(f"}} # {ff_name}\n")
 
             # Calculate file size reduction
@@ -1117,8 +1135,9 @@ class GAFFAnalyzer:
             logger.info(f"  Successfully created gaff_subset.lt")
             logger.info(f"  File size: {original_size} -> {subset_size} bytes ({reduction:.1f}% reduction)")
 
-            # Create symlink from gaff.lt or gaff2.lt to gaff_subset.lt for monomer compatibility
-            gaff_link_name = "gaff2.lt" if self.force_field == "gaff2" else "gaff.lt"
+            # Create symlink from the registered lt_file (gaff.lt or gaff2.lt)
+            # to gaff_subset.lt for monomer compatibility
+            gaff_link_name = entry["lt_file"]
             gaff_link = str(Path(self.path_cwd) / gaff_link_name)
             if Path(gaff_link).exists():
                 Path(gaff_link).unlink()

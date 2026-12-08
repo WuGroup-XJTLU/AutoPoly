@@ -1,0 +1,5 @@
+*.tar.gz
+*.sif
+scr/
+work/
+__pycache__/

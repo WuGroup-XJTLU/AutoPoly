@@ -10,6 +10,7 @@ import pytest
 
 from AutoPoly import Polymer, System, generate
 from AutoPoly.core.exceptions import ValidationError
+from AutoPoly.core.seeds import SeedPlan
 from AutoPoly.packing import SubstrateSpec
 from AutoPoly.pipeline import BoxPacker, GeometryBuilder, GeometryConfig, UnitTyper
 from AutoPoly.pipeline.units import (
@@ -95,11 +96,13 @@ def test_legacy_pack_time_slab_route_equals_stage_route(tmp_path):
     """
     pe = ["CC[*]", "[*]CC[*]", "[*]CC"]
     dims = (30.0, 34.0, 40.0)
+    plan = SeedPlan(3)
 
     def spec():
-        return SubstrateSpec(builder="alpha_quartz", thickness=12.0, gap=3.0)
+        return SubstrateSpec(builder="alpha_quartz", thickness=12.0,
+                             gap=3.0, slab_seed=plan.seed_for("slab"))
 
-    # stage-1/2 route
+    # stage-1/2 route (generate derives the same effective seeds)
     sys_a = System(out=str(tmp_path / "a"))
     generate(sys_a, "p", [Polymer(chain_num=2, sequence=pe,
                                   tacticity="syndiotactic")],
@@ -107,15 +110,19 @@ def test_legacy_pack_time_slab_route_equals_stage_route(tmp_path):
              geometry_config=GeometryConfig(use_mc_chain_growth=False),
              rng_seed=3)
 
-    # legacy route: polymer-only geometry + typing, slab at pack time
+    # legacy route: polymer-only geometry + typing, slab at pack time.
+    # Byte equality below requires the same effective seeds as generate().
     sys_b = System(out=str(tmp_path / "b"))
     geom = GeometryBuilder(sys_b, "p", GeometryConfig(
-        use_mc_chain_growth=False)).build(
+        use_mc_chain_growth=False,
+        conformer_seed=plan.seed_for("conformer"),
+        rng_seed=plan.seed_for("geometry"),
+    )).build(
         [Polymer(chain_num=2, sequence=pe, tacticity="syndiotactic")])
     lib = UnitTyper(geom.dir, "gaff").type()
     assert lib.inorganic_units == []
     BoxPacker(sys_b, "p", strategy="on_substrate", substrate=spec(),
-              box_dims=dims, rng_seed=3).pack(lib)
+              box_dims=dims, rng_seed=plan.seed_for("packing")).pack(lib)
 
     data_a = (tmp_path / "a" / "p" / "system.data").read_text()
     data_b = (tmp_path / "b" / "p" / "system.data").read_text()

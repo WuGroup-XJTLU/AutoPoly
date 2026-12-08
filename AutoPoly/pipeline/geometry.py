@@ -94,7 +94,10 @@ class GeometryConfig:
             deterministic placement.
         rotate: Rotation angle (deg) applied to every second monomer in
             deterministic placement.
-        rng_seed: Optional seed for reproducible MC chain growth.
+        rng_seed: Optional seed for reproducible MC chain growth. None
+            keeps the legacy global NumPy RNG path.
+        conformer_seed: Optional RDKit ETKDG randomSeed for conformer
+            embedding. None keeps the historical default of 42.
     """
     use_mc_chain_growth: bool = True
     mc_max_attempts: int = 10000
@@ -105,6 +108,7 @@ class GeometryConfig:
     offset_spacing: float = 2.0
     rotate: float = 90.0
     rng_seed: Optional[int] = None
+    conformer_seed: Optional[int] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -170,10 +174,19 @@ class GeometryBuilder:
         self.geometry_dir = self.project_dir / GEOMETRY_DIRNAME
 
         # RDKit helpers (typing-free: no force field involved at this stage)
+        self._conformer_gen = ConformerGenerator(
+            random_seed=self._effective_conformer_seed(), verbose=False
+        )
         self._chain_builder = ChainBuilder(verbose=False)
-        self._conformer_gen = ConformerGenerator(verbose=False)
         self._chain_splitter = ChainSplitter(self._conformer_gen, verbose=False)
         self._aligner = BackboneAligner(verbose=False)
+        # Local NumPy stream for MC chain growth; rebuilt at every build().
+        self._rng = None
+
+    def _effective_conformer_seed(self) -> int:
+        """RDKit seed actually used; unset keeps the historical 42."""
+        seed = getattr(self.config, "conformer_seed", None)
+        return 42 if seed is None else int(seed)
 
     # ------------------------------------------------------------------
     # Public API
@@ -202,8 +215,13 @@ class GeometryBuilder:
         Raises:
             GenerationError: On SMILES/embedding/splitting failures.
         """
-        if self.config.rng_seed is not None:
-            np.random.seed(self.config.rng_seed)
+        # Rebuild the local stream on every build() so repeated runs on the
+        # same builder are reproducible. Without a seed, keep the legacy
+        # global NumPy RNG path used by direct callers.
+        self._rng = (
+            np.random.default_rng(self.config.rng_seed)
+            if self.config.rng_seed is not None else None
+        )
 
         components = [m for m in models if is_inorganic_component(m)]
         components += list(inorganic or [])
@@ -248,11 +266,16 @@ class GeometryBuilder:
         inorganic_entries = self._build_inorganic_entries(
             components, {"chains": chains, "variants": variants})
 
+        mc_config = self.config.to_dict()
+        # Record the seed that actually embedded the conformers (42 when
+        # unset), not the unset marker.
+        mc_config["conformer_seed"] = self._effective_conformer_seed()
+
         data = {
             "format_version": (GEOMETRY_FORMAT_VERSION if inorganic_entries
                                else GEOMETRY_FORMAT_VERSION_ORGANIC),
             "created_with": {"autopoly_version": self._autopoly_version()},
-            "mc_config": self.config.to_dict(),
+            "mc_config": mc_config,
             "chain_graphs": chain_graphs,
             "variants": variants,
             "chains": chains,
@@ -657,6 +680,7 @@ class GeometryBuilder:
                 bond_angle_min=cfg.mc_bond_angle_min,
                 bond_angle_max=cfg.mc_bond_angle_max,
                 intrachain_exclude_neighbors=cfg.mc_intrachain_exclude_neighbors,
+                rng=self._rng,
             )
             try:
                 mc_placements = chain_mc.grow_chain_from_templates(

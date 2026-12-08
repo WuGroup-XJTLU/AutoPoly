@@ -80,8 +80,10 @@ nav:
       - Polymers vs Molecules: guides/polymers-vs-molecules.md
       - Force Fields: guides/force-fields.md
       - "MC Placement & Chain Growth": guides/mc-placement.md
+      - "Multi-Seed Runs (Temporary)": guides/multi-seed-bash-workaround.md
       - Substrates & Films: guides/substrates.md
       - Nanocomposites: guides/nanocomposites.md
+      - "cis-PIP to GROMACS (Temporary)": guides/cispip-gromacs-temporary.md
       - Reactive MD (Reactor): guides/reactor.md
       - Bead-Spring (Coarse-Grained): guides/bead-spring.md
       - Output Files: guides/output-files.md

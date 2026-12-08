@@ -72,9 +72,9 @@ POLYMER_CONFIGS: Dict[str, Dict] = {
         "topology": "linear", "tacticity": "atactic"
     },
     "polyisoprene": {
-        "first_smiles": "C=CC(C)[*]",
-        "middle_smiles": "[*]C=CC(C)[*]",
-        "last_smiles": "[*]C=CC(C)",
+        "first_smiles": r"C/C(C)=C\C[*]",
+        "middle_smiles": r"[*]C/C(C)=C\C[*]",
+        "last_smiles": r"[*]C/C(C)=C\C",
         "chain_num": 10, "dop": 50,
         "topology": "linear", "tacticity": "atactic"
     },

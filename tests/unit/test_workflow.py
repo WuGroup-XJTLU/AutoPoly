@@ -6,6 +6,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from AutoPoly.core.exceptions import WorkflowError
+from AutoPoly.core.seeds import SeedPlan
+from AutoPoly.packing import NanocompositePacking, SubstrateSpec
+from AutoPoly.pipeline.geometry import GeometryConfig
 from AutoPoly.pipeline.workflow import generate
 
 
@@ -82,7 +85,7 @@ class TestGenerateWiring:
             box_size=50.0,
             mc_max_attempts=500,
             monomer_density=0.05,
-            rng_seed=42,
+            rng_seed=SeedPlan(42).seed_for("packing"),
             run_moltemplate=False,
             substrate=None,
             subtract=None,
@@ -113,6 +116,145 @@ class TestGenerateWiring:
         stages["geometry_cls"].assert_called_once_with(
             mock_system, "peo", config=config
         )
+
+
+class TestSeedPlan:
+    """Fixed-name derivation of stage sub-seeds from one master seed."""
+
+    def test_stable_and_positive_31_bit(self):
+        first = SeedPlan(2026)
+        second = SeedPlan(2026)
+        assert first.as_dict() == second.as_dict()
+        assert first.seed_for("geometry") == first.seed_for("geometry")
+        for seed in first.as_dict().values():
+            assert isinstance(seed, int)
+            assert 1 <= seed <= 2**31 - 1
+
+    def test_streams_are_independent_and_master_dependent(self):
+        seeds = SeedPlan(2026).as_dict()
+        assert set(seeds) == {"conformer", "geometry", "packing", "slab"}
+        assert len(set(seeds.values())) == len(seeds)
+        other = SeedPlan(2027).as_dict()
+        assert all(other[name] != seeds[name] for name in seeds)
+
+    def test_none_master_yields_none(self):
+        plan = SeedPlan(None)
+        assert plan.seed_for("packing") is None
+        assert set(plan.as_dict().values()) == {None}
+
+    def test_unknown_stream_rejected(self):
+        with pytest.raises(ValueError, match="Unknown random stream"):
+            SeedPlan(1).seed_for("tacticity")
+
+
+class TestGenerateSeeds:
+    """Master seed -> per-stage wiring in generate()."""
+
+    def test_master_derives_geometry_and_packing(self, mock_system, stages):
+        plan = SeedPlan(123)
+        generate(mock_system, "peo", [MagicMock()], rng_seed=123)
+
+        passed = stages["geometry_cls"].call_args.kwargs["config"]
+        assert isinstance(passed, GeometryConfig)
+        assert passed.conformer_seed == plan.seed_for("conformer")
+        assert passed.rng_seed == plan.seed_for("geometry")
+
+        assert stages["packer_cls"].call_args.kwargs["rng_seed"] == (
+            plan.seed_for("packing")
+        )
+
+    def test_explicit_geometry_seeds_override_master(self, mock_system, stages):
+        config = GeometryConfig(conformer_seed=5, rng_seed=6)
+        generate(mock_system, "peo", [MagicMock()],
+                 geometry_config=config, rng_seed=123)
+
+        passed = stages["geometry_cls"].call_args.kwargs["config"]
+        assert passed is not config
+        assert passed.conformer_seed == 5
+        assert passed.rng_seed == 6
+        # the caller's config is not mutated
+        assert config.conformer_seed == 5
+        assert config.rng_seed == 6
+        assert stages["packer_cls"].call_args.kwargs["rng_seed"] == (
+            SeedPlan(123).seed_for("packing")
+        )
+
+    def test_master_fills_only_unset_geometry_fields(self, mock_system, stages):
+        config = GeometryConfig(conformer_seed=7)
+        generate(mock_system, "peo", [MagicMock()],
+                 geometry_config=config, rng_seed=123)
+
+        passed = stages["geometry_cls"].call_args.kwargs["config"]
+        assert passed.conformer_seed == 7
+        assert passed.rng_seed == SeedPlan(123).seed_for("geometry")
+        assert config.rng_seed is None
+
+    def test_nanocomposite_explicit_packing_seed_wins(
+        self, mock_system, stages, caplog
+    ):
+        caplog.set_level("INFO")
+        packing = NanocompositePacking(seed=7)
+        generate(
+            mock_system, "nc", [MagicMock()],
+            rng_seed=123, strategy="nanocomposite_mc", packing=packing,
+        )
+
+        assert stages["packer_cls"].call_args.kwargs["rng_seed"] == 7
+        assert "packing=7" in caplog.text
+
+    def test_no_master_keeps_old_wiring(self, mock_system, stages):
+        generate(mock_system, "peo", [MagicMock()])
+
+        assert stages["geometry_cls"].call_args.kwargs["config"] is None
+        assert stages["packer_cls"].call_args.kwargs["rng_seed"] is None
+
+    def test_no_master_forwards_mock_config_unchanged(self, mock_system, stages):
+        config = MagicMock()
+        generate(mock_system, "peo", [MagicMock()], geometry_config=config)
+        assert stages["geometry_cls"].call_args.kwargs["config"] is config
+
+    def test_builder_slab_seed_derived_by_default(self, mock_system, stages):
+        spec = SubstrateSpec(builder="alpha_quartz", thickness=10.0, gap=3.0)
+        generate(
+            mock_system, "slab", [MagicMock()],
+            rng_seed=123, substrate=spec,
+            box_dims=(30.0, 30.0, 40.0),
+        )
+
+        passed = stages["packer_cls"].call_args.kwargs["substrate"]
+        assert passed.slab_seed == SeedPlan(123).seed_for("slab")
+        assert spec.slab_seed is None  # user spec untouched
+
+        component = stages["geometry"].build.call_args.kwargs["inorganic"][0]
+        assert component.spec.slab_seed == SeedPlan(123).seed_for("slab")
+
+    def test_builder_slab_explicit_seed_preserved(self, mock_system, stages):
+        spec = SubstrateSpec(builder="alpha_quartz", thickness=10.0,
+                             gap=3.0, slab_seed=42)
+        generate(
+            mock_system, "slab", [MagicMock()],
+            rng_seed=123, substrate=spec,
+            box_dims=(30.0, 30.0, 40.0),
+        )
+
+        passed = stages["packer_cls"].call_args.kwargs["substrate"]
+        assert passed is spec
+        assert passed.slab_seed == 42
+
+    def test_builder_slab_without_master_keeps_effective_default(
+        self, mock_system, stages
+    ):
+        spec = SubstrateSpec(builder="alpha_quartz", thickness=10.0, gap=3.0)
+        generate(
+            mock_system, "slab", [MagicMock()],
+            substrate=spec,
+            box_dims=(30.0, 30.0, 40.0),
+        )
+
+        passed = stages["packer_cls"].call_args.kwargs["substrate"]
+        assert passed is spec
+        assert passed.slab_seed is None
+        assert passed.effective_slab_seed == 42
 
 
 class TestGenerateErrors:

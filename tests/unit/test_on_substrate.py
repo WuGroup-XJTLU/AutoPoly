@@ -2,6 +2,7 @@
 
 import re
 
+import numpy as np
 import pytest
 
 from AutoPoly.core.exceptions import ValidationError, WorkflowError
@@ -166,6 +167,50 @@ class TestModelSubstrateLayout:
         ctx = PackingContext(units=_film_library())
         with pytest.raises(ValidationError, match="SubstrateSpec"):
             OnSubstrateStrategy().place(ctx)
+
+
+class TestSubstrateMCSeeds:
+    """One per-strategy local Generator feeds both slab and film placers."""
+
+    @staticmethod
+    def _run(seed):
+        ctx = PackingContext(
+            units=_slab_library(),
+            box=BoxSpec(box_dims=(40.0, 40.0, 60.0)),
+            substrate=_spec(packing="mc"),
+            rng_seed=seed,
+        )
+        return get_strategy("on_substrate").place(ctx)
+
+    def test_same_seed_reproduces_all_placements(self):
+        first, second = self._run(7), self._run(7)
+        assert [r.lt_command for r in first.records] == [
+            r.lt_command for r in second.records
+        ]
+
+    def test_different_seed_changes_slab_and_film(self):
+        first, second = self._run(7), self._run(8)
+
+        def split(result):
+            slab = [r.lt_command for r in result.records
+                    if r.instance_name.startswith("substrate_")]
+            film = [r.lt_command for r in result.records
+                    if not r.instance_name.startswith("substrate_")]
+            return slab, film
+
+        slab_a, film_a = split(first)
+        slab_b, film_b = split(second)
+        assert slab_a != slab_b
+        assert film_a != film_b
+
+    def test_seeded_placement_does_not_touch_global_rng(self):
+        np.random.seed(1357)
+        before = np.random.get_state()
+        self._run(7)
+        after = np.random.get_state()
+        assert before[0] == after[0]
+        assert np.array_equal(before[1], after[1])
+        assert before[2:] == after[2:]
 
 
 class TestExternalSubstrate:

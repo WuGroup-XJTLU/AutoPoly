@@ -331,10 +331,11 @@ class NanocompositeMCStrategy(PlacementStrategy):
                     mol_k += 1
                     matrix.append(_Body(u.id, f"molecule_{mol_k}",
                                         u.class_name, xyz, el, False))
-        if not fillers:
+        if not fillers and not matrix:
             raise ValidationError(
-                "'nanocomposite_mc' found no filler units; pass a "
-                "Nanoparticle to generate() or use 'mc_random'"
+                "'nanocomposite_mc' found no filler or matrix units; pass a "
+                "Nanoparticle or a polymer/molecule to generate(), or use "
+                "'mc_random'"
             )
         # place large instances first (better acceptance)
         matrix.sort(key=lambda b: -len(b.elements))
