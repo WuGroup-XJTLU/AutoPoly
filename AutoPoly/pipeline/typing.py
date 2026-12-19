@@ -9,10 +9,14 @@ Force-field assignment on top of stored geometry:
 
 Typing is graph-based: the full chain molecule is rebuilt from the stored
 mapped SMILES (no coordinates needed), typed with priority-based SMARTS
-matching, and charges are assigned (Gasteiger for GAFF/GAFF2 — computed on
-the full chain, and on each small molecule — .fdefn charge tables otherwise).
-Every stored variant atom carries its chain atom-map number, so types/charges
-transfer by lookup — variant atoms *are* chain atoms.
+matching, and charges are assigned: the per-type charges of OPLS-AA/L-OPLS,
+the bond increments of COMPASS, or charges computed on the full chain (and on
+each small molecule) for GAFF/GAFF2/DREIDING (Gasteiger by default; NAGL or
+AM1-BCC with typer_options={"charge_method": ...}).  Every stored variant
+atom carries its chain atom-map number, so types/charges transfer by lookup —
+variant atoms *are* chain atoms.  The written charges of every chain and
+molecule are then made to sum exactly to its formal charge
+(forcefields/partial_charges.py).
 
 The optional "openff" force field works differently: the chain/molecule is
 parameterized with the OpenFF toolkit (SMIRNOFF direct chemical perception;
@@ -31,16 +35,22 @@ class-local coordinate file (<unit>.xyz) for atom-level packing.
 Created on 2026-07-30
 @author: zwu
 """
+from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 from rdkit import Chem
-from rdkit.Chem import AllChem
 
 from ..core.system import logger
 from ..core.conf import FORCE_FIELD_REGISTRY
-from ..core.exceptions import ValidationError
+from ..core.exceptions import GenerationError, ValidationError
+from ..forcefields.partial_charges import (
+    CHARGE_METHODS,
+    BondIncrementCharges,
+    compute_partial_charges,
+    neutralize_composition,
+)
 from .geometry import GEOMETRY_DIRNAME, GEOM_MAP_BASE, GeometryBuilder
 from ..monomers.monomer_generator import (
     INTER_BOND_MAP_START,
@@ -53,6 +63,19 @@ from ..monomers.monomer_processing import read_lt_end_atoms
 from .units import UnitLibrary, UnitSpec
 
 BUILD_DIRNAME = "build"
+
+#: Force fields whose charges are computed per chain/molecule; the value is
+#: the default typer_options["charge_method"].
+COMPUTED_CHARGE_DEFAULTS = {"gaff": "gasteiger", "gaff2": "gasteiger",
+                            "dreiding": "gasteiger"}
+
+#: Atom property holding the stage-2 charge of a typed atom.
+CHARGE_PROP = "_AutoPolyCharge"
+
+#: Mean excess charge per monomer (e) above which neutralization warns:
+#: computed charges drift by ~1e-3 e per monomer (variant files reuse one
+#: position's charges); larger excesses mean the types are not group-neutral.
+NEUTRALIZE_WARN_PER_UNIT = 0.01
 
 # Collision radius derivation for molecule-like units: bounding sphere over
 # the embedded coords (max |r - center|) plus padding, with a floor for
@@ -120,6 +143,11 @@ class UnitTyper:
                 {"typing_backend": "antechamber"} takes the atom types from
                 a user-installed AmberTools antechamber (optional keys:
                 "antechamber" executable path, "timeout" in seconds).
+                For "gaff"/"gaff2"/"dreiding", "charge_method" selects the
+                partial charges: "gasteiger" (default), "nagl" or "am1bcc"
+                (need openff-toolkit, plus openff-nagl or AmberTools);
+                "nagl_model" picks the NAGL model. DREIDING also accepts
+                "none" (all charges zero, the behavior before v2.1).
             inorganic_force_fields: Optional {component id: inorganic force
                 field} overrides for the stored inorganic components (e.g.
                 {"substrate": "clayff"} types a built-in silica slab with
@@ -173,6 +201,7 @@ class UnitTyper:
         SMARTS table. Other force fields take no typer_options.
         """
         options = dict(self.typer_options)
+        self._init_charge_method(options)
         backend = options.pop("typing_backend", "smarts")
         if backend == "antechamber" and self.force_field in ("gaff", "gaff2"):
             unknown = set(options) - {"antechamber", "timeout"}
@@ -190,12 +219,43 @@ class UnitTyper:
             )
         if backend == "antechamber" or options:
             raise ValidationError(
-                f"typer_options {sorted(self.typer_options)} are not "
-                f"supported for force_field='{self.force_field}'. Only "
-                "'openff' options and, for gaff/gaff2, "
-                "typing_backend='antechamber' are accepted."
+                f"typer_options {sorted(options)} are not supported for "
+                f"force_field='{self.force_field}'. Accepted: the 'openff' "
+                "options; typing_backend='antechamber' for gaff/gaff2; "
+                "charge_method/nagl_model for gaff/gaff2/dreiding."
             )
         return SMARTSTyper(self.force_field, verbose=False)
+
+    def _init_charge_method(self, options: Dict[str, Any]) -> None:
+        """Pop and validate the charge options (consumed from ``options``)."""
+        default = COMPUTED_CHARGE_DEFAULTS.get(self.force_field)
+        method = options.pop("charge_method", default)
+        self.nagl_model = options.pop("nagl_model", None)
+        if default is None:
+            if method is not None or self.nagl_model is not None:
+                raise ValidationError(
+                    f"typer_options charge_method/nagl_model are not supported "
+                    f"for force_field='{self.force_field}': its charges are "
+                    "part of the force field"
+                )
+            self.charge_method = (
+                "bond_increment" if self.force_field == "compass" else "table"
+            )
+            return
+        allowed = list(CHARGE_METHODS) + (
+            ["none"] if self.force_field == "dreiding" else [])
+        if method not in allowed:
+            raise ValidationError(
+                f"charge_method must be one of {allowed} for "
+                f"force_field='{self.force_field}', got {method!r}"
+            )
+        self.charge_method = method
+        if self.force_field in ("gaff", "gaff2") and method == "gasteiger":
+            logger.info(
+                f"{self.force_field}: Gasteiger charges (approximate). For "
+                "production use typer_options={'charge_method': 'nagl'} or "
+                "'am1bcc' (AM1-BCC is the charge model GAFF was fitted with)."
+            )
 
     # ------------------------------------------------------------------
     # Public API
@@ -387,17 +447,49 @@ class UnitTyper:
                     f"(force field {self.force_field}): {e}"
                 ) from e
 
-            # Gasteiger charges on the FULL chain (before any splitting),
-            # matching the legacy behavior for GAFF/GAFF2.
-            if self.force_field in ("gaff", "gaff2"):
-                try:
-                    AllChem.ComputeGasteigerCharges(mol)
-                except Exception as e:
-                    logger.error(
-                        f"Failed to compute Gasteiger charges for {model_id}: {e}"
-                    )
+            # charges on the FULL chain (before any splitting)
+            self._assign_charges(mol, model_id)
             typed[model_id] = mol
         return typed
+
+    def _assign_charges(self, mol: Chem.Mol, label: str) -> None:
+        """
+        Store each atom's charge in the CHARGE_PROP atom property.
+
+        Raises:
+            AtomTypingError: A table force field has no charge for a type.
+            GenerationError: A computed charge method fails.
+        """
+        method = self.charge_method
+        if method == "table":
+            charges = []
+            for atom in mol.GetAtoms():
+                atype = atom.GetProp("AtomType")
+                if atype not in self.typer.charge_dict:
+                    raise AtomTypingError(
+                        f"{self.force_field} has no charge for {atype} "
+                        f"({atom.GetSymbol()}{atom.GetIdx()} in {label})"
+                    )
+                charges.append(float(self.typer.charge_dict[atype]))
+        elif method == "bond_increment":
+            if not hasattr(self, "_bond_increments"):
+                self._bond_increments = BondIncrementCharges(self.host_ff_lt())
+            charges, missing = self._bond_increments.charges(mol)
+            if missing:
+                logger.warning(
+                    f"{label}: {self.force_field} has no bond increment for "
+                    f"{', '.join('-'.join(p) for p in sorted(missing))}; these "
+                    "bonds contribute no charge"
+                )
+        elif method == "none":
+            charges = [0.0] * mol.GetNumAtoms()
+        else:
+            try:
+                charges = compute_partial_charges(mol, method, self.nagl_model)
+            except GenerationError as e:
+                raise GenerationError(f"{label}: {e}") from e
+        for atom, q in zip(mol.GetAtoms(), charges):
+            atom.SetDoubleProp(CHARGE_PROP, float(q))
 
     def _chain_lookup(self, chain_mol: Chem.Mol, model_id: str) -> Dict[int, int]:
         """Map number -> atom index lookup for a typed chain."""
@@ -422,14 +514,82 @@ class UnitTyper:
             model_id: self._chain_lookup(mol, model_id)
             for model_id, mol in typed_chains.items()
         }
+        variants = self.geometry["variants"]
+        rows = {
+            name: self._typed_atom_rows(
+                variant, typed_chains[variant["model_id"]],
+                lookups[variant["model_id"]], name)
+            for name, variant in variants.items()
+        }
+        self._neutralize_variants(rows)
         written = []
-        for name, variant in self.geometry["variants"].items():
-            chain_mol = typed_chains[variant["model_id"]]
-            lookup = lookups[variant["model_id"]]
-            rows = self._typed_atom_rows(variant, chain_mol, lookup, name)
-            self._write_monomer_lt(name, variant, rows)
+        for name, variant in variants.items():
+            self._write_monomer_lt(name, variant, rows[name])
             written.append(f"{name}.lt")
         return written
+
+    def _neutralize_variants(self, rows: Dict[str, List[Dict[str, Any]]]) -> None:
+        """
+        Make every written chain sum exactly to its formal charge.
+
+        A chain is written as variant files, each holding the charges of one
+        position (shared by all positions with the same variant), so the
+        written total can differ from the typed chain's.  The variants of a
+        model are shifted together for the model's chain composition
+        (_T1 mirror variants share their parent's charges); variants used by
+        no chain, or by chains of different compositions, are made neutral
+        one by one.
+        """
+        variants = self.geometry["variants"]
+        parent = {n: variants[n].get("t1_variant_of") or n for n in rows}
+        compositions: Dict[str, List[Counter]] = {}
+        for chain in self.geometry["chains"]:
+            compositions.setdefault(chain["model_id"], []).append(
+                Counter(parent[p["variant"]] for p in chain["placements"]))
+        groups, covered = [], set()
+        for model_id, comps in compositions.items():
+            if all(c == comps[0] for c in comps) and not covered & set(comps[0]):
+                groups.append((model_id, dict(comps[0])))
+                covered |= set(comps[0])
+        for name in sorted(set(parent.values()) - covered):
+            groups.append((f"variant {name}", {name: 1}))
+
+        for label, counts in groups:
+            charges = {u: [r["charge"] for r in rows[u]] for u in counts}
+            formal = {u: sum(r["formal_charge"] for r in rows[u]) for u in counts}
+            new = self._neutralize(label, charges, formal, counts)
+            for name, p in parent.items():
+                if p in new:
+                    for row, q in zip(rows[name], new[p]):
+                        row["charge"] = q
+
+    def _neutralize(self, label, charges, formal, counts) -> Dict[str, List[float]]:
+        """neutralize_composition() with logging of what was changed."""
+        new, excess, residual = neutralize_composition(charges, formal, counts)
+        n_units = sum(counts.values())
+        if abs(excess) > 5e-5:
+            n_atoms = sum(counts[u] * len(charges[u]) for u in counts)
+            msg = (
+                f"{self.force_field} charges of {label}: total "
+                f"{excess + sum(counts[u] * formal[u] for u in counts):+.4f} e, "
+                f"formal charge {sum(counts[u] * formal[u] for u in counts):+d}; "
+                f"shifted every atom by {-excess / n_atoms:+.5f} e"
+            )
+            if abs(excess) > NEUTRALIZE_WARN_PER_UNIT * n_units:
+                logger.warning(
+                    msg + ". The atom types are not group-neutral here (the "
+                    "force field has no exact parameters for this chemistry; "
+                    "for OPLS-AA see the ANALOG rules in the .fdefn), so check "
+                    "the charges or use a force field that covers it."
+                )
+            else:
+                logger.info(msg)
+        if residual:
+            logger.warning(
+                f"{label}: written charges cannot sum exactly to the formal "
+                f"charge with {n_units} copies; residual {residual:+.4f} e"
+            )
+        return new
 
     def _typed_atom_rows(
         self,
@@ -454,12 +614,11 @@ class UnitTyper:
                     f"({variant['model_id']})"
                 )
             chain_atom = chain_mol.GetAtomWithIdx(idx)
-            atom_type = self._atom_type(chain_atom, a["element"])
-            charge = self._atom_charge(chain_atom, atom_type)
             rows.append({
                 "atom_id": f"{a['element']}{i + 1}",
-                "atom_type": atom_type,
-                "charge": charge,
+                "atom_type": self._atom_type(chain_atom, a["element"]),
+                "charge": chain_atom.GetDoubleProp(CHARGE_PROP),
+                "formal_charge": chain_atom.GetFormalCharge(),
                 "coords": a["coords"],
             })
         return rows
@@ -480,18 +639,6 @@ class UnitTyper:
                 f"Atom {atom.GetIdx()} ({element}) has no "
                 f"{self.force_field} atom type"
             ) from None
-
-    def _atom_charge(self, atom, atom_type: str) -> float:
-        """Per-atom charge: Gasteiger (gaff/gaff2) or .fdefn charge table."""
-        if self.force_field in ("gaff", "gaff2"):
-            try:
-                charge = float(atom.GetProp("_GasteigerCharge"))
-                if charge != charge or charge in (float("inf"), float("-inf")):
-                    return 0.0
-                return charge
-            except (KeyError, ValueError):
-                return 0.0
-        return self.typer.charge_dict.get(atom_type, 0.0)
 
     def _write_monomer_lt(
         self, name: str, variant: Dict[str, Any], rows: List[Dict[str, Any]]
@@ -673,16 +820,7 @@ class UnitTyper:
                     f"(force field {self.force_field}): {e}"
                 ) from e
 
-            # GAFF/GAFF2 have no charge table — Gasteiger on the molecule,
-            # mirroring the full-chain policy for polymers.
-            if self.force_field in ("gaff", "gaff2"):
-                try:
-                    AllChem.ComputeGasteigerCharges(mol)
-                except Exception as e:
-                    logger.error(
-                        f"Failed to compute Gasteiger charges for molecule "
-                        f"'{name}': {e}"
-                    )
+            self._assign_charges(mol, f"molecule '{name}'")
 
             lookup = {
                 atom.GetAtomMapNum(): atom.GetIdx()
@@ -697,14 +835,18 @@ class UnitTyper:
                         f"number {a['map_num']}"
                     )
                 atom = mol.GetAtomWithIdx(idx)
-                atom_type = self._atom_type(atom, a["element"])
-                charge = self._atom_charge(atom, atom_type)
                 rows.append({
                     "atom_id": f"{a['element']}{i + 1}",
-                    "atom_type": atom_type,
-                    "charge": charge,
+                    "atom_type": self._atom_type(atom, a["element"]),
+                    "charge": atom.GetDoubleProp(CHARGE_PROP),
+                    "formal_charge": atom.GetFormalCharge(),
                     "coords": a["coords"],
                 })
+            new = self._neutralize(
+                f"molecule '{name}'", {name: [r["charge"] for r in rows]},
+                {name: sum(r["formal_charge"] for r in rows)}, {name: 1})
+            for row, q in zip(rows, new[name]):
+                row["charge"] = q
 
             self._write_monomer_lt(name, {"bonds": entry["bonds"]}, rows)
             lt_file = f"{name}.lt"

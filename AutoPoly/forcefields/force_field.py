@@ -773,16 +773,11 @@ class ForceFieldManager:
                 f.write("  } # End of pair_coeffs\n\n")
                 logger.info(f"  Pair coeffs: {pair_count} (from {len(sections['pair_coeffs'])})")
 
-                # Write Charge By Bond (filtered)
-                if sections['charge_by_bond']:
-                    f.write("  write_once(\"Data Charge By Bond\") {\n")
-                    charge_count = 0
-                    for line in sections['charge_by_bond']:
-                        if self._compass_charge_matches_v2(line, bond_classes):
-                            f.write(f"    {line}\n")
-                            charge_count += 1
-                    f.write("  } # End of charge by bond\n\n")
-                    logger.info(f"  Charge by bond: {charge_count} (from {len(sections['charge_by_bond'])})")
+                # No "Data Charge By Bond": stage 2 sums the bond increments
+                # into the Data Atoms charges (partial_charges.py), so the
+                # charges live in system.data like for every other force
+                # field (moltemplate would put them only into "set atom"
+                # lines of system.in.charges).
 
                 # Write Bond defs and coeffs (filtered)
                 f.write("  write_once(\"Data Bonds By Type\") {\n")
@@ -1798,14 +1793,3 @@ class ForceFieldManager:
                     break
         return match_count >= 4
 
-    def _compass_charge_matches_v2(self, line: str, bond_classes: Set[str]) -> bool:
-        """Check if a COMPASS charge by bond line references used bond classes."""
-        # Charge by bond uses bond classes
-        parts = line.split('@atom:')
-        match_count = 0
-        for part in parts[1:]:
-            for bc in bond_classes:
-                if f"~b{bc}~" in part:
-                    match_count += 1
-                    break
-        return match_count >= 2

@@ -24,6 +24,7 @@ The BoxPacker:
 Created on 2026-07-30
 @author: zwu
 """
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -940,7 +941,7 @@ run             10000
         self.invoke_moltemplate()
         self._validate_moltemplate_output(force_field)
         self._check_required_files()
-        self._log_gaff_charges_warning(force_field)
+        self._reconcile_charges_file(force_field)
 
     def invoke_moltemplate(self) -> None:
         """
@@ -1033,13 +1034,76 @@ run             10000
                 "Check that polymer .lt files and system.lt are properly formatted"
             )
 
-    def _log_gaff_charges_warning(self, force_field: str) -> None:
-        """Log the legacy warning about missing charges for GAFF."""
-        if force_field == "gaff":
-            charges_file = self.moltemplate_dir / "system.in.charges"
-            if not charges_file.exists():
-                logger.warning("Note: system.in.charges not generated for GAFF")
-                logger.warning(
-                    "GAFF requires manual charge calculation using AM1-BCC or RESP"
-                )
-                logger.warning("All atomic charges are currently set to 0.00")
+    _SET_TYPE_CHARGE = re.compile(r"^\s*set\s+type\s+(\d+)\s+charge\s+(\S+)")
+
+    def _reconcile_charges_file(self, force_field: str) -> None:
+        """
+        Keep system.in.charges from overriding the charges in system.data.
+
+        The per-atom charges in system.data are authoritative (stage 2
+        neutralizes every chain and molecule).  moltemplate also writes the
+        OPLS-AA/L-OPLS per-type charges ("set type N charge q") into
+        system.in.charges; that file is left alone while it agrees with
+        system.data and replaced by a comment-only file when it does not
+        (an input script that includes it would undo the neutralization).
+        COMPASS gets a comment-only file too: its bond-increment charges
+        used to exist only there and are now in system.data.
+        """
+        path = self.moltemplate_dir / "system.in.charges"
+        data_path = self.moltemplate_dir / "system.data"
+        if not data_path.is_file():
+            return
+        if not path.is_file():
+            if force_field == "compass":
+                path.write_text(self._charges_note(
+                    "COMPASS bond-increment charges are summed per atom by "
+                    "AutoPoly (stage 2)."))
+            return
+        init_path = self.moltemplate_dir / "system.in.init"
+        if not (init_path.is_file() and re.search(
+                r"^\s*atom_style\s+full\b", init_path.read_text(), re.M)):
+            return
+        per_type = {}
+        for line in path.read_text().splitlines():
+            m = self._SET_TYPE_CHARGE.match(line)
+            if m:
+                per_type[int(m[1])] = float(m[2])
+        conflicts = set()
+        for atom_type, charge in self._data_atom_charges(data_path):
+            q = per_type.get(atom_type)
+            if q is not None and abs(q - charge) > 5e-5:
+                conflicts.add(atom_type)
+        if conflicts:
+            path.write_text(self._charges_note(
+                f"so {len(conflicts)} atom type(s) carry charges that differ "
+                "from the per-type charges of the force field."))
+            logger.info(
+                "system.in.charges: per-type charges differ from the "
+                f"neutralized per-atom charges for {len(conflicts)} type(s); "
+                "replaced by a comment-only file (charges are in system.data)"
+            )
+
+    @staticmethod
+    def _charges_note(reason: str) -> str:
+        return (
+            "# Partial charges are in system.data (Atoms section, per atom).\n"
+            "# AutoPoly makes every chain and molecule sum exactly to its formal\n"
+            "# charge; " + reason + "\n"
+            "# This file is kept (without commands) so that input scripts that\n"
+            "# include it keep working.\n"
+        )
+
+    @staticmethod
+    def _data_atom_charges(data_path: Path):
+        """(atom type, charge) per atom of an atom_style full data file."""
+        section = None
+        for raw in data_path.read_text().splitlines():
+            line = raw.split("#", 1)[0].strip()
+            if not line:
+                continue
+            words = line.split()
+            if words[0].isalpha():
+                section = words[0]
+                continue
+            if section == "Atoms" and len(words) >= 7:
+                yield int(words[2]), float(words[3])

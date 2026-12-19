@@ -82,7 +82,7 @@ class TestRegistry:
     def test_typer_options_rejected_for_smarts_force_fields(self, tmp_path):
         geom = _build_geometry(tmp_path)
         with pytest.raises(ValidationError, match="typer_options"):
-            UnitTyper(geom.dir, "gaff2", typer_options={"charge_method": "nagl"})
+            UnitTyper(geom.dir, "oplsaa", typer_options={"charge_method": "nagl"})
 
     def test_ring_topology_rejected(self):
         if not HAS_OPENFF:

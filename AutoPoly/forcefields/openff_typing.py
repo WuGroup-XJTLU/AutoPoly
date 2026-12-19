@@ -104,6 +104,45 @@ class ParameterizedMol:
     formal_charge: int = 0
 
 
+def assign_nagl_charges(offmol: Any, nagl_model: Optional[str] = None) -> str:
+    """
+    Assign NAGL GNN charges to an OpenFF Molecule; returns the model used.
+
+    Args:
+        offmol: openff.toolkit Molecule.
+        nagl_model: Model file name; None tries NAGL_MODEL_CANDIDATES
+            newest-first.
+
+    Raises:
+        GenerationError: openff-nagl is missing or every model fails.
+    """
+    try:
+        try:
+            from openff.toolkit.utils.nagl_wrapper import NAGLToolkitWrapper
+        except ImportError:
+            from openff.toolkit.utils.toolkits import NAGLToolkitWrapper
+        wrapper = NAGLToolkitWrapper()
+    except Exception as e:
+        raise GenerationError(
+            f"NAGL charge backend unavailable ({e}). {OPENFF_INSTALL_HINT}"
+        ) from e
+
+    models = [nagl_model] if nagl_model else list(NAGL_MODEL_CANDIDATES)
+    last_err = None
+    for model in models:
+        try:
+            offmol.assign_partial_charges(
+                partial_charge_method=model, toolkit_registry=wrapper
+            )
+            return model
+        except Exception as e:
+            last_err = e
+    raise GenerationError(
+        f"NAGL charge assignment failed for models {models}: {last_err}. "
+        "Install openff-nagl-models or pick charge_method='am1bcc'/'gasteiger'."
+    )
+
+
 def sanitize_param_id(param_id: str) -> str:
     """Make a SMIRNOFF parameter id safe for moltemplate @token names."""
     return "".join(c if (c.isalnum() or c == "_") else "_" for c in str(param_id))
@@ -361,32 +400,7 @@ class OpenFFTyper:
 
     def _assign_nagl_charges(self, offmol: Any) -> None:
         """NAGL GNN charges via the toolkit's NAGLToolkitWrapper."""
-        try:
-            try:
-                from openff.toolkit.utils.nagl_wrapper import NAGLToolkitWrapper
-            except ImportError:
-                from openff.toolkit.utils.toolkits import NAGLToolkitWrapper
-            wrapper = NAGLToolkitWrapper()
-        except Exception as e:
-            raise GenerationError(
-                f"NAGL charge backend unavailable ({e}). {OPENFF_INSTALL_HINT}"
-            ) from e
-
-        models = [self.nagl_model] if self.nagl_model else list(NAGL_MODEL_CANDIDATES)
-        last_err = None
-        for model in models:
-            try:
-                offmol.assign_partial_charges(
-                    partial_charge_method=model, toolkit_registry=wrapper
-                )
-                self.nagl_model_used = model
-                return
-            except Exception as e:
-                last_err = e
-        raise GenerationError(
-            f"NAGL charge assignment failed for models {models}: {last_err}. "
-            "Install openff-nagl-models or pick charge_method='am1bcc'/'gasteiger'."
-        )
+        self.nagl_model_used = assign_nagl_charges(offmol, self.nagl_model)
 
     def _neutralize(self, charges: List[float], formal: int) -> List[float]:
         """Uniform shift so the total charge equals the formal charge."""
