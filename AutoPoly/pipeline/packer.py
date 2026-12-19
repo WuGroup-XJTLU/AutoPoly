@@ -34,7 +34,8 @@ from typing import Optional, Union
 from ..core.system import logger
 from ..core.conf import FORCE_FIELD_REGISTRY
 from ..core.exceptions import WorkflowError
-from ..core.file_management import get_rid_of_lj_cut_coul_long, mv_files
+from ..core.file_management import (
+    get_rid_of_lj_cut_coul_long, mv_files, order_hbond_pair_coeffs)
 from ..forcefields.force_field import ForceFieldManager
 from ..packing import (
     BoxSpec,
@@ -165,6 +166,7 @@ class BoxPacker:
             self._warn_missing_bonded_terms(units)
             logger.info("Processing output files")
             get_rid_of_lj_cut_coul_long(self.moltemplate_dir)
+            order_hbond_pair_coeffs(self.moltemplate_dir)
             cross = None
             if units.filler_units:
                 cross = self._write_cross_terms(units)

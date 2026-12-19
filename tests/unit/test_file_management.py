@@ -4,7 +4,8 @@ import pytest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 from AutoPoly.core.file_management import create_working_directory
-from AutoPoly.core.file_management import get_rid_of_lj_cut_coul_long
+from AutoPoly.core.file_management import (
+    get_rid_of_lj_cut_coul_long, order_hbond_pair_coeffs)
 from AutoPoly.core.file_management import mv_files
 from AutoPoly.core.exceptions import WorkflowError
 
@@ -111,6 +112,35 @@ class TestGetRidOfLjCutCoulLong:
         # Don't create settings file
         with pytest.raises(WorkflowError, match="system.in.settings does not exist"):
             get_rid_of_lj_cut_coul_long(str(tmp_path))
+
+    def test_hybrid_pair_style_keeps_sub_styles(self, tmp_path):
+        """With a hybrid pair style every pair_coeff needs its sub-style."""
+        (tmp_path / "system.in.init").write_text(
+            "pair_style      hybrid/overlay hbond/dreiding/lj 4 6 6.5 90 "
+            "lj/cut/coul/long 10.0\n"
+        )
+        settings = (
+            "pair_coeff 1 1 lj/cut/coul/long 0.0152 2.846421\n"
+            "pair_coeff 2 2 hbond/dreiding/lj 1 i 4.0 2.75 4\n"
+        )
+        settings_file = tmp_path / "system.in.settings"
+        settings_file.write_text(settings)
+
+        get_rid_of_lj_cut_coul_long(str(tmp_path))
+
+        assert settings_file.read_text() == settings
+
+    def test_plain_pair_style_in_init_strips_sub_style(self, tmp_path):
+        (tmp_path / "system.in.init").write_text(
+            "pair_style hybrid lj/cut/coul/long 10.0  # overridden below\n"
+            "pair_style lj/cut/coul/long 10.0\n"
+        )
+        settings_file = tmp_path / "system.in.settings"
+        settings_file.write_text("pair_coeff 1 1 lj/cut/coul/long 0.1 3.0\n")
+
+        get_rid_of_lj_cut_coul_long(str(tmp_path))
+
+        assert "pair_coeff 1 1 0.1 3.0" in settings_file.read_text()
 
     def test_remove_multiple_lj_cut_coul_long_occurrences(self, tmp_path):
         """Test that multiple occurrences in pair_coeff lines are all removed."""
@@ -248,3 +278,28 @@ class TestMoveFiles:
         parent_dir = tmp_path / "simulation"
         assert (output_dir / "system.data").exists()
         assert (parent_dir / "system.data").exists()  # Copied first, then moved
+
+
+class TestOrderHbondPairCoeffs:
+    """LAMMPS swaps I > J in pair_coeff but keeps the hbond donor flag."""
+
+    def test_swaps_types_and_donor_flag(self, tmp_path):
+        settings_file = tmp_path / "system.in.settings"
+        settings_file.write_text(
+            "pair_coeff 5 2 lj/cut/coul/long 0.1 3.0\n"
+            "pair_coeff 5 2 hbond/dreiding/lj 3 i 4.0 2.75 4\n"
+            "pair_coeff 6 4 hbond/dreiding/lj 3 j 4.0 2.75 4  # note\n"
+            "pair_coeff 2 5 hbond/dreiding/lj 3 i 4.0 2.75 4\n"
+        )
+
+        assert order_hbond_pair_coeffs(str(tmp_path)) == 2
+
+        lines = settings_file.read_text().splitlines()
+        assert lines[0] == "pair_coeff 5 2 lj/cut/coul/long 0.1 3.0"
+        assert lines[1].split() == "pair_coeff 2 5 hbond/dreiding/lj 3 j 4.0 2.75 4".split()
+        assert lines[2].split()[:6] == "pair_coeff 4 6 hbond/dreiding/lj 3 i".split()
+        assert lines[2].endswith("# note")
+        assert lines[3] == "pair_coeff 2 5 hbond/dreiding/lj 3 i 4.0 2.75 4"
+
+    def test_missing_settings_is_a_no_op(self, tmp_path):
+        assert order_hbond_pair_coeffs(str(tmp_path)) == 0
