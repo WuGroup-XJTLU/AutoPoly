@@ -373,8 +373,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `edihed` 1.9e25 and `eangle` 1017 kcal/mol; 3-chain DOP-10 builds of
   PE, PS, PMMA, PEO and nylon-6 reached `edihed` 2.5e28 (GAFF) and
   `evdwl` 4e13. Fragments are now embedded with every open valence capped
-  by a methyl group (8 ETKDG conformers, backbone torsions anti, keeping
-  the conformer whose copies join best); the cap directions are written
+  by a methyl group (8 ETKDG conformers, backbone torsions anti where
+  that leaves no atoms of the monomer overlapping and otherwise the
+  nearest torsion that does, keeping an overlap-free conformer whose
+  copies join best; forcing every torsion anti put a ring H 0.5 A from a
+  methyl H in bisphenol-A polycarbonate); the cap directions are written
   to `geometry.json` as `open_valence`. Both placement modes join
   monomers across a bond of covalent length along these directions
   (junction angles from the embedded geometry, ~tetrahedral for sp3) and

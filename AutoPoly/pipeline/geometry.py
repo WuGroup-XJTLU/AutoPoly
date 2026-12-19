@@ -54,6 +54,8 @@ from ..mc import (
     calculate_box_size,
 )
 from ..mc.chain_growth import (
+    DEFAULT_CONTACT_SCALE,
+    VDW_RADII,
     _ChainAtoms,
     grow_chain_deterministic,
     junction_ready,
@@ -123,8 +125,16 @@ class _CappedConformerGenerator(ConformerGenerator):
     junction bonds by ~28 deg; gauche (60 deg) coils more but left no room
     for the side groups of PMMA-like monomers (MC growth failed).
 
-    Several conformers are embedded; for a fragment with two connection
-    atoms the one whose copies join best is kept (largest atom clearance
+    A backbone torsion keeps anti only if that leaves no two atoms of the
+    capped fragment (three or more bonds apart) overlapping by the chain
+    growth criterion (DEFAULT_CONTACT_SCALE of the van der Waals contact
+    distance); otherwise it takes the first overlap-free value of
+    BACKBONE_TORSIONS. (In bisphenol A, anti aryl-C(CH3)2 torsions put a
+    ring H 0.5 A from a methyl H.)
+
+    Several conformers are embedded; conformers without overlaps are
+    preferred, and for a fragment with two connection atoms the one whose
+    copies join best is kept (largest atom clearance
     over the junction torsions, joined to itself and to its mirror image as
     in isotactic and syndiotactic chains).  Identical fragments (same atoms,
     bonds and connection marks in the same order) are embedded once.
@@ -137,6 +147,10 @@ class _CappedConformerGenerator(ConformerGenerator):
     ANTIPARALLEL_COS = -0.9
     #: Backbone torsion (deg) that breaks an antiparallel (crankshaft) pair.
     COIL_TORSION = 150.0
+    #: Backbone torsions (deg) tried in order: anti, then the values
+    #: nearest to it, while a value makes atoms of the fragment overlap.
+    BACKBONE_TORSIONS = (180.0, 150.0, -150.0, 120.0, -120.0,
+                         90.0, -90.0, 60.0, -60.0)
 
     def __init__(self, random_seed: int = 42, verbose: bool = True,
                  coil: bool = False) -> None:
@@ -223,10 +237,28 @@ class _CappedConformerGenerator(ConformerGenerator):
                 v = pos[cap] - pos[idx]
                 valences.setdefault(idx, []).append(
                     [float(x) for x in v / np.linalg.norm(v)])
+            clear = self.clearance(capped, pos) >= 1.0
             score = self._self_compatibility(mol, pos[:n], valences)
-            if best is None or score > best[0] + 1e-9:
-                best = (score, pos[:n].copy(), valences)
-        return best[1], best[2]
+            if best is None or (clear, score) > (best[0], best[1] + 1e-9):
+                best = (clear, score, pos[:n].copy(), valences)
+        return best[2], best[3]
+
+    @staticmethod
+    def clearance(mol: Chem.Mol, pos: np.ndarray) -> float:
+        """
+        Smallest distance / contact-distance ratio over the atom pairs of
+        ``mol`` three or more bonds apart (>= 1.0: no overlap), with the
+        contact distance and scale of chain growth's overlap test.
+        """
+        topo = Chem.GetDistanceMatrix(mol)
+        radii = np.array([VDW_RADII.get(a.GetSymbol(), 1.70)
+                          for a in mol.GetAtoms()])
+        i, j = np.nonzero(np.triu(topo >= 3))
+        if len(i) == 0:
+            return np.inf
+        dist = np.linalg.norm(pos[i] - pos[j], axis=1)
+        return float(np.min(
+            dist / (DEFAULT_CONTACT_SCALE * (radii[i] + radii[j]))))
 
     def _self_compatibility(self, mol: Chem.Mol, pos: np.ndarray,
                             valences: Dict[int, list]) -> float:
@@ -311,14 +343,31 @@ class _CappedConformerGenerator(ConformerGenerator):
             return
         path = Chem.GetShortestPath(capped, start, end)
         conf = capped.GetConformer(conf_id)
+
+        def set_torsion(i: int, values) -> None:
+            """
+            First of ``values`` (then the current torsion) that leaves no
+            overlap; if every one does, the one with the most clearance.
+            """
+            atoms = (path[i - 1], path[i], path[i + 1], path[i + 2])
+            current = rdMolTransforms.GetDihedralDeg(conf, *atoms)
+            best = None
+            for value in (*values, current):
+                rdMolTransforms.SetDihedralDeg(conf, *atoms, value)
+                clear = cls.clearance(capped, conf.GetPositions())
+                if clear >= 1.0:
+                    return
+                if best is None or clear > best[0] + 1e-9:
+                    best = (clear, value)
+            rdMolTransforms.SetDihedralDeg(conf, *atoms, best[1])
+
         rotatable = []
         for i in range(1, len(path) - 2):
             bond = capped.GetBondBetweenAtoms(path[i], path[i + 1])
             if bond.GetBondType() != Chem.BondType.SINGLE or bond.IsInRing():
                 continue
             rotatable.append(i)
-            rdMolTransforms.SetDihedralDeg(conf, path[i - 1], path[i],
-                                           path[i + 1], path[i + 2], 180.0)
+            set_torsion(i, cls.BACKBONE_TORSIONS)
         if coil and len(conn) >= 2 and rotatable:
             pos = conf.GetPositions()
             v_left = pos[path[0]] - pos[path[1]]
@@ -327,9 +376,7 @@ class _CappedConformerGenerator(ConformerGenerator):
                 np.linalg.norm(v_left) * np.linalg.norm(v_right))
             if cos < cls.ANTIPARALLEL_COS:
                 i = rotatable[len(rotatable) // 2]
-                rdMolTransforms.SetDihedralDeg(conf, path[i - 1], path[i],
-                                               path[i + 1], path[i + 2],
-                                               cls.COIL_TORSION)
+                set_torsion(i, (cls.COIL_TORSION, -cls.COIL_TORSION))
 
 
 def _conformer_positions(mol: Chem.Mol) -> np.ndarray:

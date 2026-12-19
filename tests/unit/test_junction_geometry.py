@@ -19,6 +19,8 @@ import pytest
 
 from AutoPoly.core.system import System
 from AutoPoly.mc.chain_growth import (
+    DEFAULT_CONTACT_SCALE,
+    VDW_RADII,
     AtomData,
     MonomerTemplate,
     _ChainAtoms,
@@ -251,6 +253,39 @@ class TestBuiltChainShape:
                 if j in neighbors[i] or neighbors[i] & neighbors[j]:
                     continue
                 assert np.linalg.norm(X[i] - X[j]) > 2.2, (i, j)
+
+
+class TestMonomerConformers:
+    """Anti backbone torsions must not make a monomer's atoms overlap."""
+
+    @pytest.mark.parametrize("sequence", [
+        # bisphenol-A polycarbonate: anti aryl-C(CH3)2 torsions put a ring
+        # H 0.52 A from a methyl H
+        ["C[*]"] + ["[*]Oc1ccc(cc1)C(C)(C)c1ccc(cc1)OC(=O)[*]"] * 3
+        + ["[*]OC"],
+        ["C[*]"] + ["[*]Oc1ccc(cc1)S(=O)(=O)c1ccc(cc1)[*]"] * 3 + ["[*]OC"],
+        ["C[*]"] + ["[*]OCCOC(=O)c1ccc(cc1)C(=O)[*]"] * 3 + ["[*]OC"],
+        PS,
+    ], ids=["pc", "psu", "pet", "ps"])
+    def test_variants_have_no_internal_overlaps(self, tmp_path, sequence):
+        data = _build(tmp_path, sequence, mc=False)
+        for name, variant in data["variants"].items():
+            el = [a["element"] for a in variant["atoms"]]
+            X = np.array([a["coords"] for a in variant["atoms"]])
+            n = len(el)
+            topo = np.full((n, n), 99)
+            np.fill_diagonal(topo, 0)
+            for i, j in variant["bonds"]:
+                topo[i, j] = topo[j, i] = 1
+            for k in range(n):          # Floyd-Warshall: bond distances
+                topo = np.minimum(topo, topo[:, [k]] + topo[[k], :])
+            for i, j in combinations(range(n), 2):
+                if topo[i, j] < 3:
+                    continue
+                contact = DEFAULT_CONTACT_SCALE * (
+                    VDW_RADII[el[i]] + VDW_RADII[el[j]])
+                assert np.linalg.norm(X[i] - X[j]) >= contact, \
+                    (name, el[i] + str(i + 1), el[j] + str(j + 1))
 
 
 class TestOpenValenceRecord:
