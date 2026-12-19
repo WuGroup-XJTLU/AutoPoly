@@ -140,9 +140,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SeedPlan`. Explicit `GeometryConfig.conformer_seed`,
   `GeometryConfig.rng_seed`, and `SubstrateSpec.slab_seed` values take
   precedence over the derived ones; seeded MC/geometry runs no longer
-  modify NumPy's global RNG state. `grid` remains deterministic, and
-  polymer tacticity (`atactic`/`isotactic` Python `random`) is outside
-  this master seed.
+  modify NumPy's global RNG state. `grid` remains deterministic.
+  Atactic/isotactic tacticity is re-drawn from the master seed too (see
+  Fixed).
 - **GAFF2 parameters updated to 2.2.30** (Oct 2025; was 2.11 from
   May 2016) — `gaff2.lt` is regenerated from the GAFF2 2.2.30 `gaff2.dat`.
   GAFF2 systems get the new parameter values. (Contributed in #8.)
@@ -373,6 +373,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rotations, and the MC growth box is sized from the chain's maximum
   reach (realistic chains left the old box). Ring topologies keep their
   circular placement.
+- **Same `rng_seed`, different structure** (output change for seeded
+  runs with atactic or isotactic polymers) — `generate(rng_seed=...)`
+  did not reproduce `geometry.json`/`system.data` between runs: MC chain
+  growth drew from the unseeded global NumPy stream (fixed by the master
+  seed above, #8), and atactic choices and the isotactic chirality were
+  drawn with the unseeded global `random` when the `Polymer` was
+  constructed. Seeded runs now re-draw them on copies of the models from
+  a fifth `SeedPlan` stream, `tacticity` (appended, so the other
+  sub-seeds are unchanged; the caller's `Polymer` keeps its own draw).
+  Polymer substrates re-sequenced for a count override use the same
+  stream, and grafted chains draw from `Grafting.seed`. A fixed seed now
+  gives byte-identical files across processes with different
+  `PYTHONHASHSEED`.
 - **Unclear cross-rule wording** in `ff_compatibility.md`.
 - **Spurious intra-slab nonbonded interactions** — built substrate
   slabs now emit their Si-O/O-H bond topology with zero-force-coefficient

@@ -1,12 +1,15 @@
 # -*- coding: utf-8 -*-
 """Tests for the generate() convenience function."""
 
+import random
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pytest
 
 from AutoPoly.core.exceptions import WorkflowError
 from AutoPoly.core.seeds import SeedPlan
+from AutoPoly.models.polymer import Polymer
 from AutoPoly.packing import NanocompositePacking, SubstrateSpec
 from AutoPoly.pipeline.geometry import GeometryConfig
 from AutoPoly.pipeline.workflow import generate
@@ -132,7 +135,8 @@ class TestSeedPlan:
 
     def test_streams_are_independent_and_master_dependent(self):
         seeds = SeedPlan(2026).as_dict()
-        assert set(seeds) == {"conformer", "geometry", "packing", "slab"}
+        assert set(seeds) == {"conformer", "geometry", "packing", "slab",
+                              "tacticity"}
         assert len(set(seeds.values())) == len(seeds)
         other = SeedPlan(2027).as_dict()
         assert all(other[name] != seeds[name] for name in seeds)
@@ -144,7 +148,17 @@ class TestSeedPlan:
 
     def test_unknown_stream_rejected(self):
         with pytest.raises(ValueError, match="Unknown random stream"):
-            SeedPlan(1).seed_for("tacticity")
+            SeedPlan(1).seed_for("bogus")
+
+    def test_appended_stream_keeps_existing_sub_seeds(self):
+        """Sub-seeds depend on the flow index: appending a stream must not
+        change the seeds (and outputs) of the original four."""
+        plan = SeedPlan(2026)
+        for index, name in enumerate(("conformer", "geometry", "packing",
+                                      "slab")):
+            state = np.random.SeedSequence([2026, index]).generate_state(
+                1, dtype=np.uint32)[0]
+            assert plan.seed_for(name) == int(state) % (2**31 - 1) + 1
 
 
 class TestGenerateSeeds:
@@ -255,6 +269,65 @@ class TestGenerateSeeds:
         assert passed is spec
         assert passed.slab_seed is None
         assert passed.effective_slab_seed == 42
+
+
+class TestTacticitySeeding:
+    """Atactic/isotactic choices are re-drawn from the master seed."""
+
+    SEQ = ["CC(c1ccccc1)[*]"] + ["[*]CC([*])c1ccccc1"] * 10 + [
+        "[*]CC(c1ccccc1)"]
+
+    def _built_models(self, stages):
+        return stages["geometry"].build.call_args.args[0]
+
+    def test_set_sequence_rng_is_reproducible(self):
+        poly = Polymer(chain_num=3, sequence=self.SEQ, tacticity="atactic")
+        poly.set_Sequence(rng=random.Random(5))
+        first = [list(c) for c in poly.tacticity_set]
+        poly.set_Sequence(rng=random.Random(5))
+        assert poly.tacticity_set == first
+
+    def test_master_seed_redraws_on_copies(self, mock_system, stages):
+        poly = Polymer(chain_num=3, sequence=self.SEQ, tacticity="atactic")
+        original = [list(c) for c in poly.tacticity_set]
+
+        generate(mock_system, "ps", [poly], rng_seed=11)
+        built_a = self._built_models(stages)[0]
+        generate(mock_system, "ps", [poly], rng_seed=11)
+        built_b = self._built_models(stages)[0]
+        generate(mock_system, "ps", [poly], rng_seed=12)
+        built_c = self._built_models(stages)[0]
+
+        assert built_a is not poly
+        assert poly.tacticity_set == original
+        assert built_a.tacticity_set == built_b.tacticity_set
+        assert built_a.sequenceSet == built_b.sequenceSet
+        assert built_a.tacticity_set != built_c.tacticity_set
+
+    def test_isotactic_chirality_seeded(self, mock_system, stages):
+        for master in range(4):
+            first = Polymer(chain_num=1, sequence=self.SEQ,
+                            tacticity="isotactic")
+            second = Polymer(chain_num=1, sequence=self.SEQ,
+                             tacticity="isotactic")
+            # construction-time (global random) draws disagree
+            second._isotactic_use_t1 = not first._isotactic_use_t1
+            generate(mock_system, "ps", [first], rng_seed=master)
+            built_first = self._built_models(stages)[0]
+            generate(mock_system, "ps", [second], rng_seed=master)
+            built_second = self._built_models(stages)[0]
+            assert built_first.tacticity_set == built_second.tacticity_set
+
+    def test_syndiotactic_and_unseeded_models_untouched(
+        self, mock_system, stages
+    ):
+        syndio = Polymer(chain_num=1, sequence=self.SEQ,
+                         tacticity="syndiotactic")
+        generate(mock_system, "ps", [syndio], rng_seed=3)
+        assert self._built_models(stages)[0] is syndio
+        atactic = Polymer(chain_num=1, sequence=self.SEQ, tacticity="atactic")
+        generate(mock_system, "ps", [atactic])
+        assert self._built_models(stages)[0] is atactic
 
 
 class TestGenerateErrors:

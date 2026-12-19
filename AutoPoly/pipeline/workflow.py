@@ -18,6 +18,7 @@ generate() when a single force field one-shot run is all you need.
 Created on 2026-01-06
 @author: zwu
 """
+import random
 from dataclasses import replace
 from typing import List, Optional
 
@@ -25,6 +26,7 @@ from ..core.system import logger
 from ..core.exceptions import ValidationError, WorkflowError
 from ..core.seeds import SeedPlan
 from ..models.molecule import Molecule
+from ..models.polymer import Polymer
 from ..packing import AUTO_COUNT, PlacementResult, SubstrateSpec
 from .geometry import (
     GeometryBuilder,
@@ -94,8 +96,9 @@ def generate(
             stage derives its own stable sub-seed; explicit
             ``GeometryConfig.conformer_seed``, ``GeometryConfig.rng_seed``,
             and ``SubstrateSpec.slab_seed`` values take precedence over the
-            derived ones. Polymer tacticity (atactic/isotactic Python
-            ``random``) is not controlled by this seed.
+            derived ones. Atactic/isotactic tacticity is re-drawn from the
+            seed on copies of the Polymer models (the caller's objects keep
+            the choices drawn at construction).
         run_moltemplate: Run moltemplate at the end of stage 3.
             Defaults to True.
         substrate: Optional SubstrateSpec describing a physical substrate
@@ -149,6 +152,7 @@ def generate(
         logger.info("Starting LAMMPS data file generation using Moltemplate")
 
         plan = SeedPlan(rng_seed)
+        models = _resolve_tacticity(models, plan)
         geometry_config = _resolve_geometry_config(geometry_config, plan)
         substrate = _resolve_substrate_seed(substrate, plan)
 
@@ -156,7 +160,10 @@ def generate(
         strategy = _resolve_strategy(strategy, substrate, subtract, fillers)
         packing_seed = _resolve_packing_seed(strategy, packing, plan)
         _log_effective_seeds(geometry_config, substrate, packing_seed)
-        substrate_models = _resolve_substrate_models(substrate, box_dims)
+        substrate_models = _resolve_substrate_models(
+            substrate, box_dims,
+            tacticity_rng=_tacticity_rng(plan, len(models)),
+        )
         inorganic = _resolve_inorganic_components(substrate, box_dims)
 
         # Stage 1: force-field-agnostic geometry (incl. inorganic
@@ -201,6 +208,38 @@ def generate(
         raise WorkflowError(
             f"Error in generate: {str(e)}"
         ) from e
+
+
+def _tacticity_rng(plan: SeedPlan, index: int) -> Optional[random.Random]:
+    """Tacticity generator of the index-th model (None without a master)."""
+    seed = plan.seed_for("tacticity")
+    if seed is None:
+        return None
+    # seed < 2**31, so distinct (seed, index) pairs give distinct states
+    return random.Random(seed + index * 2**31)
+
+
+def _resolve_tacticity(models: List[object], plan: SeedPlan) -> List[object]:
+    """
+    Re-draw random tacticity choices from the master seed.
+
+    Polymer draws atactic (and the isotactic chirality) choices with the
+    global ``random`` module when it is constructed, so the same master
+    seed would otherwise build different chains in different processes.
+    Seeded runs use re-drawn copies; the caller's models are not modified.
+    """
+    if plan.master_seed is None:
+        return models
+    resolved = []
+    for index, model in enumerate(models):
+        if (isinstance(model, Polymer)
+                and model.tacticity in ("atactic", "isotactic")):
+            redrawn = object.__new__(type(model))
+            redrawn.__dict__.update(model.__dict__)
+            redrawn.set_Sequence(rng=_tacticity_rng(plan, index))
+            model = redrawn
+        resolved.append(model)
+    return resolved
 
 
 def _resolve_geometry_config(
@@ -358,6 +397,7 @@ def _resolve_inorganic_components(
 def _resolve_substrate_models(
     substrate: Optional[SubstrateSpec],
     box_dims: Optional[tuple],
+    tacticity_rng: Optional[random.Random] = None,
 ) -> List[object]:
     """
     Resolve the substrate model list for the geometry stage.
@@ -406,5 +446,5 @@ def _resolve_substrate_models(
     overridden = object.__new__(type(model))
     overridden.__dict__.update(model.__dict__)
     overridden.chain_num = int(count)
-    overridden.set_Sequence()
+    overridden.set_Sequence(rng=tacticity_rng)
     return [overridden]

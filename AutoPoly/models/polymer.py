@@ -218,7 +218,7 @@ class Polymer:
         """
         self.dop = dop
 
-    def set_Sequence(self) -> None:
+    def set_Sequence(self, rng: Optional[random.Random] = None) -> None:
         """
         Generate monomer identifier sequences using explicit sequence (no cycling).
 
@@ -240,6 +240,11 @@ class Polymer:
         - Atactic, isotactic, and syndiotactic tacticity
         - Block copolymers and arbitrary sequences
 
+        Args:
+            rng: Optional ``random.Random`` drawing the atactic/isotactic
+                choices (the isotactic chirality is then re-drawn too).
+                Defaults to the global ``random`` module (unseeded).
+
         Raises:
             ValidationError: If chain_num is 0 (no chains specified)
         """
@@ -254,9 +259,12 @@ class Polymer:
         if self.chain_num == 0:
             raise ValidationError("chain_num must be greater than 0")
 
-        # For isotactic polymers, make the chirality choice once per polymer instance
-        if self.tacticity == 'isotactic' and not hasattr(self, '_isotactic_use_t1'):
-            self._isotactic_use_t1 = random.choice([True, False])
+        # For isotactic polymers, make the chirality choice once per polymer
+        # instance (or once per explicitly seeded re-draw)
+        if self.tacticity == 'isotactic' and (
+            rng is not None or not hasattr(self, '_isotactic_use_t1')
+        ):
+            self._isotactic_use_t1 = (rng or random).choice([True, False])
 
         for chain_idx in range(self.chain_num):
             identifier_sequence = []
@@ -270,7 +278,7 @@ class Polymer:
                 base_smiles = base_smiles.replace('.lt', '')
 
                 # Determine tacticity for this position
-                use_t1 = self._get_tacticity_choice(position)
+                use_t1 = self._get_tacticity_choice(position, rng)
                 tacticity_choices.append(use_t1)
 
                 # Create identifier with tacticity marker
@@ -284,12 +292,16 @@ class Polymer:
 
         logger.debug(f"Generated {len(self.sequenceSet)} chains with DOP={self.dop}")
 
-    def _get_tacticity_choice(self, position: int) -> bool:
+    def _get_tacticity_choice(
+        self, position: int, rng: Optional[random.Random] = None
+    ) -> bool:
         """
         Determine tacticity (T1 variant) choice for a given position.
 
         Args:
             position: Position in the polymer chain (0-based)
+            rng: Optional ``random.Random`` for atactic draws (default: the
+                global ``random`` module)
 
         Returns:
             bool: True if T1 variant should be used, False otherwise
@@ -306,7 +318,7 @@ class Polymer:
             return position % 2 == 1
 
         else:  # atactic
-            return random.choice([True, False])
+            return (rng or random).choice([True, False])
 
     def get_tacticity_for_chain(self, chain_idx: int) -> List[bool]:
         """

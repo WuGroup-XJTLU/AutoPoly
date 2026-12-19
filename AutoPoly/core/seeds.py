@@ -3,7 +3,7 @@
 """
 Deterministic derivation of per-stage random seeds.
 
-The pipeline has four independent stochastic streams.  A single master seed
+The pipeline has five independent stochastic streams.  A single master seed
 is split into fixed-name sub-seeds so that a stage cannot change another
 stage's random numbers merely by drawing a different number of samples:
 
@@ -11,6 +11,7 @@ stage's random numbers merely by drawing a different number of samples:
     geometry  -> MC self-avoiding chain growth
     packing   -> whole-chain/molecule placement
     slab      -> built-in substrate slab construction
+    tacticity -> atactic/isotactic T1-variant choices of Polymer models
 
 Names and their order are part of the contract.  Derivation goes through
 NumPy's SeedSequence with the flow index as entropy, so a sub-seed depends
@@ -27,7 +28,7 @@ from typing import Dict, Optional
 import numpy as np
 
 #: Stochastic streams, in fixed derivation order.
-FLOW_NAMES = ("conformer", "geometry", "packing", "slab")
+FLOW_NAMES = ("conformer", "geometry", "packing", "slab", "tacticity")
 
 #: Largest positive 31-bit seed (inclusive), the RDKit randomSeed range.
 _MAX_SEED = 2**31 - 1
