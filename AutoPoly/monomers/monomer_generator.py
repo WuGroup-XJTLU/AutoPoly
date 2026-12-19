@@ -1501,6 +1501,14 @@ def compute_lt_atom_order(
             if atom.GetAtomicNum() > 1 and i != conn_right:
                 first_heavy = i
                 break
+        if first_heavy is None:
+            # Single-heavy-atom head (e.g. "C[*]"): a hydrogen holds the
+            # placeholder slot so conn_right is still the SECOND atom that
+            # read_lt_end_atoms() bonds to the next monomer.
+            first_heavy = next(
+                (i for i in range(mol.GetNumAtoms()) if i != conn_right),
+                None,
+            )
         if first_heavy is not None:
             atom_order = [first_heavy, conn_right]
         else:

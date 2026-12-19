@@ -386,6 +386,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stream, and grafted chains draw from `Grafting.seed`. A fixed seed now
   gives byte-identical files across processes with different
   `PYTHONHASHSEED`.
+- **Head fragments with one heavy atom were bonded through a hydrogen**
+  — stage 2 bonds the second Data Atoms line of a chain's first variant
+  to the next monomer, and for a head such as `C[*]` that line was a
+  hydrogen, so moltemplate stopped with "No bond types defined" (PET-,
+  PC-, PU- and PSU-like sequences with a methyl head). A hydrogen now
+  takes the placeholder first line and the connection carbon is second.
+  Heads with two or more heavy atoms are unchanged.
 - **Unclear cross-rule wording** in `ff_compatibility.md`.
 - **Spurious intra-slab nonbonded interactions** — built substrate
   slabs now emit their Si-O/O-H bond topology with zero-force-coefficient
