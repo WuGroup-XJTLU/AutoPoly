@@ -9,6 +9,8 @@ OPLS-AA atom typing (AutoPoly/extern/rdlt_data/opls_lt_2024.fdefn).
 * OPLS-AA charges are group-neutral, so a molecule typed without ANALOG rules
   must carry exactly its formal charge; a wrong type usually breaks this.
 * Chemistry the table does not cover raises AtomTypingError.
+* L-OPLS (lopls_lt.fdefn) is the same table with L-OPLS types for alkane
+  and alkene segments, alcohols and esters; it keeps molecules neutral.
 """
 
 import importlib.util
@@ -22,8 +24,11 @@ from rdkit import Chem
 from AutoPoly.monomers.monomer_generator import AtomTypingError, SMARTSTyper
 
 REPO = Path(__file__).resolve().parent.parent.parent
-LT = REPO / "AutoPoly" / "extern" / "moltemplate" / "force_fields" / "oplsaa.lt"
+FF_DIR = REPO / "AutoPoly" / "extern" / "moltemplate" / "force_fields"
+LT = FF_DIR / "oplsaa.lt"
+LOPLS_LT = FF_DIR / "loplsaa.lt"
 FDEFN = REPO / "AutoPoly" / "extern" / "rdlt_data" / "opls_lt_2024.fdefn"
+LOPLS_FDEFN = REPO / "AutoPoly" / "extern" / "rdlt_data" / "lopls_lt.fdefn"
 REFERENCE = json.loads((REPO / "tests" / "data" / "opls_reference_types.json").read_text())
 MOLECULES = REFERENCE["molecules"]
 BY_NAME = {m["name"]: m for m in MOLECULES}
@@ -53,9 +58,10 @@ def _types(typer, smiles):
     return mol, [a.GetProp("AtomType")[len("@atom:"):] for a in mol.GetAtoms()]
 
 
-def test_committed_table_matches_generator():
+def test_committed_tables_match_generator():
     gen = _load_tool("generate_opls_fdefn")
     assert FDEFN.read_text() == gen.render(gen.opls_rules())
+    assert LOPLS_FDEFN.read_text() == gen.render(gen.lopls_rules(), gen.LOPLS_HEADER)
 
 
 def test_table_types_exist_in_oplsaa_lt():
@@ -137,3 +143,49 @@ def test_reference_covers_the_audited_gaps():
                  "trimethylsilanol", "iodomethane", "acetonitrile", "dmso",
                  "acetic_acid", "methyl_acetate", "phenyl_acetate", "ethanol"]:
         assert name in BY_NAME, name
+
+
+# ---------------------------------------------------------------------------
+# L-OPLS
+# ---------------------------------------------------------------------------
+@pytest.fixture(scope="module")
+def lopls():
+    return SMARTSTyper("lopls", verbose=False)
+
+
+def test_lopls_types_exist_with_their_charges(lopls):
+    gen = _load_tool("generate_opls_fdefn")
+    defined = set(re.findall(r"replace\{\s*@atom:(\S+)", LOPLS_LT.read_text()))
+    emitted = set(re.findall(r"DefineFeature @atom:(\S+)", LOPLS_FDEFN.read_text()))
+    l_types = {t for t in emitted if not t.isdigit()}
+    assert l_types == set(gen.L_OPLS_CHARGES) and l_types <= defined
+    assert {t for t in emitted if t.isdigit()} <= set(_lt_charges())
+    for t, q in gen.L_OPLS_CHARGES.items():
+        assert lopls.charge_dict["@atom:" + t] == q
+
+
+@pytest.mark.parametrize("smiles, types", [
+    ("CCCC", "54L 57L 57L 54L" + " 60LCH3" * 3 + " 60LCH2" * 4 + " 60LCH3" * 3),
+    # cis-2-butene: isolated alkene, L-OPLS =CH- and its H; the allylic
+    # CH3 is not an alkane-segment carbon
+    ("C/C=C\\C", "54 142L 142L 54 60 60 60 144L 144L 60 60 60"),
+    ("CCCCO", "54L 57L 57 157 154L" + " 60LCH3" * 3 + " 60LCH2" * 2 + " 60" * 4 + " 155L"),
+    ("CC(=O)OC", "54 465L 466L 467L 468 282 282 282 469 469 469"),
+    # rings and carbons next to functional groups keep OPLS-AA types
+    ("C1CCCCC1", " ".join(["57"] * 6 + ["60"] * 12)),
+])
+def test_lopls_types(lopls, smiles, types):
+    _, got = _types(lopls, smiles)
+    assert " ".join(got) == types
+
+
+def test_lopls_keeps_reference_molecules_neutral(lopls):
+    wrong = []
+    for entry in MOLECULES:
+        if entry["analog"]:
+            continue
+        mol, types = _types(lopls, entry["smiles"])
+        q = sum(lopls.charge_dict["@atom:" + t] for t in types)
+        if abs(q - entry["formal_charge"]) > 1e-6:
+            wrong.append(f"{entry['name']}: {q:+.4f}")
+    assert not wrong, "\n".join(wrong)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-OPLS-AA parameter subsets written for moltemplate
+OPLS-AA and L-OPLS parameter subsets written for moltemplate
 (ForceFieldManager.make_oplsaa_lt_subset).
 
 The bonded-rule filter is checked against an independent oracle: a
@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 import AutoPoly
+from AutoPoly.core.exceptions import WorkflowError
 from AutoPoly.forcefields.force_field import ForceFieldManager
 
 EXTERN = Path(AutoPoly.__file__).parent / "extern"
@@ -28,6 +29,7 @@ _DEF = re.compile(r"^\s*@(bond|angle|dihedral|improper):(\S+)\s+(@atom:.*)$")
 _COEFF = re.compile(r"^\s*(bond|angle|dihedral|improper)_coeff\s+@\1:(\S+)")
 _REPLACE = re.compile(r"replace\{\s*@atom:(\S+)\s+@atom:(\S+)\s*\}")
 
+PE_L_TYPES = ["54L", "57L", "60LCH3", "60LCH2"]
 
 
 def _subset(tmp_path, ff, types):
@@ -92,3 +94,67 @@ def test_subset_keeps_partial_wildcard_ether_torsion(tmp_path, reference):
     text = _subset(tmp_path, "oplsaa", sorted(set(reference["thf"])))
     assert "@dihedral:HC_CT_OS_C€ " in text
     assert "dihedral_coeff @dihedral:HC_CT_OS_C€ " in text
+
+
+def test_oplsaa_subset_rejects_l_types(tmp_path):
+    with pytest.raises(WorkflowError, match="force_field='lopls'"):
+        _subset(tmp_path, "oplsaa", ["54L", "60LCH3"])
+
+
+class TestLoplsSubset:
+    def test_pe_subset(self, tmp_path):
+        text = _subset(tmp_path, "lopls", PE_L_TYPES)
+        assert not re.search(r"^\s*import\b", text, re.M)
+        rules = _rules(text)
+        assert ("dihedral", "CTL_CTL_CTL_CTL") in rules
+        assert ("dihedral", "CML_CML_CTL_CTL") not in rules
+        assert _coeffs(text) == set(rules)
+        # unused L types are left out entirely
+        assert not re.search(r"@atom:(142L|144L|465L)\b", text)
+        for t in PE_L_TYPES:
+            assert re.search(rf"replace\{{\s*@atom:{t}\s+@atom:{t}_b", text)
+            assert re.search(rf"pair_coeff\s+@atom:{t}_\S+\s+@atom:{t}_", text)
+        assert "set type @atom:54L charge -0.222" in text
+        assert "set type @atom:60LCH2 charge 0.074" in text
+        # L-OPLS rules follow the OPLS-AA ones (moltemplate: last match wins)
+        assert text.index("@dihedral:CTL_CTL_CTL_CTL") > text.index("@dihedral:CT_CT_CT_CT")
+
+    def test_charges_come_from_the_typer_table(self, tmp_path):
+        """loplsaa.lt lists the diol O under 227L; the subset uses 169L."""
+        text = _subset(tmp_path, "lopls", ["169L", "170L", "57", "60"])
+        assert "set type @atom:169L charge -0.7" in text
+        assert "set type @atom:170L charge 0.435" in text
+        assert not re.search(r"@atom:227L\b", text)
+
+    def test_mixed_opls_and_l_types(self, tmp_path):
+        """A L-OPLS system also uses plain OPLS-AA types (aromatic ring)."""
+        text = _subset(tmp_path, "lopls", PE_L_TYPES + ["145", "146"])
+        assert re.search(r"replace\{\s*@atom:145\s+@atom:145_b", text)
+        assert "# Atom types used: 145, 146, 54L, 57L, 60LCH2, 60LCH3" in text
+        assert ("angle", "CA_CA_CA") in _rules(text)
+
+
+@pytest.mark.integration
+def test_lopls_pe_end_to_end(tmp_path):
+    """L-OPLS PE goes through moltemplate with every bonded term typed."""
+    from AutoPoly import System, Polymer
+    from AutoPoly.pipeline.geometry import GeometryBuilder, GeometryConfig
+    from AutoPoly.pipeline.packer import BoxPacker
+    from AutoPoly.pipeline.typing import UnitTyper
+
+    system = System(out=str(tmp_path))
+    poly = Polymer(chain_num=1, sequence=["CC[*]", "[*]CC[*]", "[*]CC"])
+    geom = GeometryBuilder(system, "lopls_pe",
+                           GeometryConfig(rng_seed=5)).build([poly])
+    units = UnitTyper(geom.dir, "lopls").type()
+    BoxPacker(system, "lopls_pe", strategy="grid", rng_seed=5,
+              box_dims=(30.0, 30.0, 30.0)).pack(units)
+
+    data = (tmp_path / "lopls_pe" / "system.data").read_text()
+    counts = {m[2]: int(m[1]) for m in re.finditer(
+        r"^\s*(\d+)\s+(atoms|bonds|angles|dihedrals)\s*$", data, re.M)}
+    # hexane C6H14: 20 atoms, 19 bonds, 36 angles, 45 dihedrals
+    assert counts == {"atoms": 20, "bonds": 19, "angles": 36, "dihedrals": 45}
+    assert "54L_bCT_aCT_dCTL_iCT" in data
+    settings = (tmp_path / "lopls_pe" / "system.in.settings").read_text()
+    assert "0.6446926386" in settings  # L-OPLS CTL-CTL-CTL-CTL torsion

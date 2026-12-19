@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """
-Generate the OPLS-AA SMARTS feature-definition table (opls_lt_2024.fdefn).
+Generate the OPLS-AA and L-OPLS SMARTS tables and charge dictionaries.
+
+Writes ``opls_lt_2024.fdefn`` / ``opls_lt_2024_dict.pkl`` (OPLS-AA) and
+``lopls_lt.fdefn`` / ``lopls_lt_dict.pkl`` (L-OPLS) in
+``AutoPoly/extern/rdlt_data``.
 
 Atom types are the type numbers of the bundled ``oplsaa.lt`` (moltemplate's
 conversion of the OPLS-AA parameter file of Jorgensen et al., J. Phys.
@@ -26,9 +30,19 @@ Conventions:
   siloxane O with the silyl ether O).  Their charges are not group-neutral
   in general; stage 2 neutralises every molecule/monomer (see
   ``AutoPoly/pipeline/typing.py``).
-* Chemistry with neither a type nor a sensible analog (phosphate esters,
-  thiophene, imines, azo, hydrazines, ...) has no rule, so typing stops with
-  an error instead of producing wrong parameters.
+* Chemistry with neither a type nor a sensible analog (phosphorus
+  compounds, imines, azo compounds, hydrazines, sulfates, ...) has no rule,
+  so typing stops with an error instead of producing wrong parameters.
+
+L-OPLS (``lopls_rules``) is OPLS-AA with the L-OPLS types of the bundled
+``loplsaa.lt`` (Sui, Pluhackova, Boeckmann, JCTC 2012, 8, 1459; Pluhackova
+et al., JPCB 2015, 119, 15287) where they apply: CH3/CH2 of acyclic alkane
+segments (54L/57L, H 60LCH3/60LCH2), isolated acyclic C=C (141L-143L, H on
+=CH- 144L), alcohols, diols, triols (154L/155L, 169L-172L) and esters
+(465L-467L).  The L-OPLS groups have the same net charges as the OPLS-AA
+ones, so mixing them keeps molecules neutral.  The L-OPLS charges are taken
+from the papers (``L_OPLS_CHARGES``) because the "In Charges" section of
+loplsaa.lt lists the diol O under 227L and the uracil C6 under 381L.
 
 Usage (from the repository root):
 
@@ -39,10 +53,15 @@ this script's output, that every type exists in ``oplsaa.lt`` with the
 right element, the reference molecules (``tests/data/opls_reference_types.json``),
 and net charges.
 """
+import pickle
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "AutoPoly" / "extern" / "rdlt_data" / "opls_lt_2024.fdefn"
+DATA = ROOT / "AutoPoly" / "extern" / "rdlt_data"
+OUT = DATA / "opls_lt_2024.fdefn"
+LOPLS_OUT = DATA / "lopls_lt.fdefn"
+OPLSAA_LT = ROOT / "AutoPoly" / "extern" / "moltemplate" / "force_fields" / "oplsaa.lt"
 
 # ---------------------------------------------------------------------------
 # SMARTS macros
@@ -59,6 +78,14 @@ AMINE_N = ("[NX3;!$(N[#6X3]=[OX1,SX1,NX2]);!$(N[SX4](=O)=O);"
 ARYL = "[c;!$(c=[OX1])]"         # aromatic C, not an aromatic-perceived C=O
 ETHER_O = "[OX2;!$(O[CX3]=[OX1]);$(O([#6,Si])[#6,Si])]"
 HYDROCARBON = "!$(*~[!#6;!#1])"          # only C/H neighbours
+# L-OPLS environments: acyclic carbons whose neighbours and next neighbours
+# are only H and sp3 carbons (alkane segments; carbons next to a functional
+# group keep the OPLS-AA types, some of which are specific, e.g. the CH3 of
+# propylene carbonate), and acyclic C=C carbons whose other neighbours are
+# only H and sp3 carbons (isolated alkenes).
+ALKANE_SEG = ("!R;!$(*~[!#6;!#1]);!$(*~[#6;!X4]);"
+              "!$(*~[#6]~[!#6;!#1]);!$(*~[#6]~[#6;!X4])")
+ISO_ALKENE = "!R;!$(*~[!#6;!#1]);!$(*-[#6;!X4])"
 
 
 def r(t, smarts, note="", analog=False):
@@ -663,6 +690,67 @@ def opls_rules():
     return R
 
 
+# L-OPLS charges (e), from the L-OPLS papers (see the module docstring).
+L_OPLS_CHARGES = {
+    "54L": -0.222, "57L": -0.148, "60LCH3": 0.074, "60LCH2": 0.074,
+    "141L": 0.0, "142L": -0.16, "143L": -0.23, "144L": 0.16,
+    "154L": -0.683, "155L": 0.418, "169L": -0.7, "170L": 0.435,
+    "171L": -0.73, "172L": 0.465,
+    "465L": 0.75, "466L": -0.55, "467L": -0.45,
+}
+
+# OPLS-AA types replaced by their L-OPLS counterparts in every (non-ANALOG)
+# rule that emits them.
+L_OPLS_SUBSTITUTES = {
+    "154": "154L", "155": "155L", "169": "169L", "170": "170L",
+    "171": "171L", "172": "172L",
+}
+# Saturated alkyl esters R-C(=O)-O-R' (R = alkyl or H, R' = alkyl): the
+# L-OPLS 2015 ester types replace the whole 465/466/467 group, which keeps
+# the group charge (-0.25 e) of OPLS-AA.  Aryl, vinyl, acrylate esters,
+# carbonates and carbamates keep their OPLS-AA types.
+ALKYL_ESTER_C = "[CX3](=[OX1])([CX4,#1])[OX2][CX4]"
+
+
+def lopls_rules():
+    """OPLS-AA rules with L-OPLS types for alkane/alkene segments, alcohols, esters."""
+    R = [
+        r("60LCH3", f"[#1][CX4H3;{ALKANE_SEG}]", "H on alkane CH3 (L-OPLS 2012)"),
+        r("60LCH2", f"[#1][CX4H2;{ALKANE_SEG}]", "H on alkane CH2 (L-OPLS 2012)"),
+        r("144L", f"[#1][CX3H1;{ISO_ALKENE}]=[CX3;{ISO_ALKENE}]",
+          "H on alkene RH-C= (L-OPLS 2012)"),
+        r("54L", f"[CX4H3;{ALKANE_SEG}]", "alkane CH3 (L-OPLS 2012)"),
+        r("57L", f"[CX4H2;{ALKANE_SEG}]", "alkane CH2 (L-OPLS 2012)"),
+        r("141L", f"[CX3H0;{ISO_ALKENE}]=[CX3;{ISO_ALKENE}]",
+          "alkene R2-C= (L-OPLS 2012)"),
+        r("142L", f"[CX3H1;{ISO_ALKENE}]=[CX3;{ISO_ALKENE}]",
+          "alkene RH-C= (L-OPLS 2012)"),
+        r("143L", f"[CX3H2;{ISO_ALKENE}]=[CX3;{ISO_ALKENE}]",
+          "alkene H2-C= (L-OPLS 2012); its H keep OPLS-AA type 144"),
+        r("465L", ALKYL_ESTER_C, "C=O of an alkyl ester (L-OPLS 2015)"),
+        r("466L", "[OX1]=[CX3]([CX4,#1])[OX2][CX4]", "=O of an alkyl ester (L-OPLS 2015)"),
+        r("467L", "[OX2]([CX4])[CX3](=[OX1])[CX4,#1]",
+          "-O- of an alkyl ester (L-OPLS 2015)"),
+    ]
+    for t, smarts, note, analog in opls_rules():
+        if not analog and t in L_OPLS_SUBSTITUTES:
+            t, note = L_OPLS_SUBSTITUTES[t], f"{note} (L-OPLS 2015)"
+        R.append((t, smarts, note, analog))
+    return R
+
+
+def oplsaa_charges():
+    """{"@atom:<type>": charge} from the "In Charges" section of oplsaa.lt."""
+    pattern = re.compile(r"set type @atom:(\S+)\s+charge\s+(\S+)")
+    return {f"@atom:{m[1]}": float(m[2]) for m in pattern.finditer(OPLSAA_LT.read_text())}
+
+
+def lopls_charges():
+    charges = oplsaa_charges()
+    charges.update({f"@atom:{t}": q for t, q in L_OPLS_CHARGES.items()})
+    return charges
+
+
 HEADER = """\
 # OPLS-AA atom-typing rules for RDKit (AutoPoly SMARTSTyper)
 #
@@ -676,9 +764,15 @@ HEADER = """\
 """
 
 
-def render(rules):
+LOPLS_HEADER = HEADER.replace(
+    "# OPLS-AA atom-typing rules", "# L-OPLS atom-typing rules").replace(
+    "# Types are the @atom numbers of oplsaa.lt", "# Types are the @atom names of "
+    "loplsaa.lt (L-OPLS, ...L) and\n# oplsaa.lt")
+
+
+def render(rules, header=HEADER):
     n = len(rules)
-    lines = [HEADER]
+    lines = [header]
     for k, (t, smarts, note, analog) in enumerate(rules):
         prio = 1000 + (n - k)  # descending: first rule wins
         tag = "ANALOG: " if analog else ""
@@ -691,10 +785,20 @@ def render(rules):
     return "\n".join(lines)
 
 
+def write_charges(path, charges):
+    with open(path, "wb") as f:
+        pickle.dump(dict(sorted(charges.items())), f, protocol=4)
+
+
 def main():
-    rules = opls_rules()
-    OUT.write_text(render(rules))
-    print(f"wrote {OUT.relative_to(ROOT)} ({len(rules)} rules)")
+    for out, rules, header, charges in (
+        (OUT, opls_rules(), HEADER, oplsaa_charges()),
+        (LOPLS_OUT, lopls_rules(), LOPLS_HEADER, lopls_charges()),
+    ):
+        out.write_text(render(rules, header))
+        pkl = out.with_name(out.stem + "_dict.pkl")
+        write_charges(pkl, charges)
+        print(f"wrote {out.relative_to(ROOT)} ({len(rules)} rules) and {pkl.name}")
 
 
 if __name__ == "__main__":
