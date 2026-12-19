@@ -208,3 +208,98 @@ def test_subset_adds_parmchk2_equivalent_type_rules(tmp_path):
     assert own and all(r in rules for r in own)
     assert ("X-X-ns-hn_eq_X-X-n-hn", ["*", "*", "ns", "hn"]) in \
         _by_type_rules(subset, "improper")
+
+
+# ---------------------------------------------------------------------------
+# parmchk2-style parameters from corresponding atom types
+# ---------------------------------------------------------------------------
+#: missing term -> source rule, checked against AmberTools 26 parmchk2
+#: (frcmod "same as ..." comments) where they agree; for the GAFF2 ring
+#: torsions of furan/thiophene the cc<->cd swapped ring torsion is used
+#: instead of parmchk2's vinyl-ether cd-cc-os-c2 / generic X-c2-ss-X.
+CORRESPONDING = {
+    "gaff": {
+        ("cx", "cx", "c3", "hc"): "hc-c3-c3-c3",   # methylcyclopropane
+        ("hc", "c3", "cx", "hc"): "hc-c3-c3-hc",
+        ("cy", "cy", "c3", "hc"): "hc-c3-c3-c3",   # methylcyclobutane
+        ("cc", "cd", "os", "cd"): "X-c2-os-X",     # furan
+        ("cd", "ss", "cd", "h4"): "X-c2-ss-X",     # thiophene
+        ("ca", "ca", "ce", "ha"): "X-c2-ca-X",     # styrene
+        ("c2", "ce", "cg", "n1"): "X-c1-ce-X",     # acrylonitrile
+    },
+    "gaff2": {
+        ("cx", "cx", "c3", "hc"): "c3-c3-c3-hc",
+        ("hc", "c3", "cx", "hc"): "hc-c3-c3-hc",
+        ("cd", "os", "cd", "h4"): "X-c2-os-X",
+        ("cc", "cd", "os", "cd"): "cd-cc-os-cc",
+        ("cc", "cd", "ss", "cd"): "cd-cc-ss-cc",
+        ("ca", "ca", "ce", "ha"): "X-c2-ca-X",
+    },
+}
+
+
+@pytest.mark.parametrize("ff", sorted(CORRESPONDING))
+def test_corresponding_type_rules_pick_parmchk2_like_sources(ff, tmp_path):
+    expected = CORRESPONDING[ff]
+    missing = {"angle": {}, "dihedral": {t: 1 for t in expected}}
+    missing["dihedral"][("zz", "zz", "zz", "zz")] = 1  # nothing corresponds
+    text, filled = GAFFAnalyzer(str(tmp_path), str(EXTERN), ff
+                                ).corresponding_type_rules(missing)
+    got = {types: source for kind, types, source in filled}
+    assert got == expected
+    cls = CASES[ff][1]
+    assert text.startswith("#") and f"\n{cls} {{\n" in text
+    source_lt = (FF_DIR / CASES[ff][0]).read_text()
+    for types, source in expected.items():
+        name = f"{'-'.join(types)}_corr_{source}"
+        atoms = " ".join(f"@atom:{t}" for t in types)
+        assert f"@dihedral:{name} {atoms}" in text
+        # the source's coefficients, under the new name
+        coeff = re.search(rf"dihedral_coeff @dihedral:{re.escape(source)} (.*)",
+                          source_lt)[1].strip()
+        assert f"dihedral_coeff @dihedral:{name} {coeff}" in text
+
+
+def test_corresponding_type_rules_fill_angles(tmp_path):
+    """Angles go through the same ranking (central atom first)."""
+    missing = {"angle": {("ce", "cf", "ce"): 1}, "dihedral": {}}
+    _, filled = GAFFAnalyzer(str(tmp_path), str(EXTERN), "gaff"
+                             ).corresponding_type_rules(missing)
+    assert filled == [("angle", ("ce", "cf", "ce"), "cd-cf-ce")]
+
+
+def test_corresponding_type_rules_nothing_missing(tmp_path):
+    text, filled = GAFFAnalyzer(str(tmp_path), str(EXTERN), "gaff2"
+                                ).corresponding_type_rules({"angle": {}, "dihedral": {}})
+    assert (text, filled) == ("", [])
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("ff", sorted(CASES))
+def test_missing_terms_filled_end_to_end(ff, tmp_path, caplog):
+    """Methylcyclopropane: the cx-c3 torsions gaff(2).dat lacks are added."""
+    import logging
+    from AutoPoly import System, Molecule
+    from AutoPoly.pipeline.geometry import GeometryBuilder, GeometryConfig
+    from AutoPoly.pipeline.packer import BoxPacker
+    from AutoPoly.pipeline.topology_check import missing_bonded_terms
+    from AutoPoly.pipeline.typing import UnitTyper
+
+    system = System(out=str(tmp_path))
+    mol = Molecule(Count=2, Smiles="CC1CC1", Name="mcp")
+    geom = GeometryBuilder(system, "mcp", GeometryConfig(rng_seed=3)).build([mol])
+    units = UnitTyper(geom.dir, ff).type()
+    with caplog.at_level(logging.WARNING, logger="AutoPoly.core.logger"):
+        BoxPacker(system, "mcp", strategy="grid", rng_seed=3,
+                  box_dims=(25.0, 25.0, 25.0)).pack(units)
+    proj = tmp_path / "mcp"
+    assert missing_bonded_terms(proj / "system.data") == {
+        "angle": {}, "dihedral": {}}
+    # (moltemplate's .lt inputs end up in moltemplate/input/)
+    corr_lt, = (proj / "moltemplate").rglob(f"{CASES[ff][0][:-3]}_corresponding.lt")
+    assert "cx-cx-c3-hc_corr_" in corr_lt.read_text()
+    system_lt, = (proj / "moltemplate").rglob("system.lt")
+    assert f'import "{corr_lt.name}"' in system_lt.read_text()
+    assert any("as parmchk2 does" in r.getMessage() for r in caplog.records)
+    assert not any("moltemplate left these terms out" in r.getMessage()
+                   for r in caplog.records)

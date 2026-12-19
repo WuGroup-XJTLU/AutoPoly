@@ -158,6 +158,9 @@ class BoxPacker:
         # 4. moltemplate + validation + post-processing
         if self.run_moltemplate:
             self._run_moltemplate_and_validate(units.force_field)
+            if self._add_corresponding_type_rules(units):
+                logger.info("Running moltemplate again with the added parameters")
+                self._run_moltemplate_and_validate(units.force_field)
             self._patch_in_init_styles()
             self._warn_missing_bonded_terms(units)
             logger.info("Processing output files")
@@ -904,27 +907,78 @@ run             10000
             )
             settings_path.write_text("\n".join(settings) + "\n")
 
+    def _missing_organic_terms(self, units: UnitLibrary):
+        """
+        Angles/dihedrals of the organic units that moltemplate left out of
+        system.data (see topology_check), or None without a data file.
+        Only the organic units' atom types are checked (inorganic
+        slabs/particles legitimately have none).
+        """
+        data_path = self.moltemplate_dir / "system.data"
+        if not data_path.is_file():
+            return None
+        type_names = set()
+        for rel in units.monomer_files:
+            path = self.moltemplate_dir / rel
+            if path.is_file():
+                type_names |= extract_atom_types_from_lt(str(path))
+        return missing_bonded_terms(data_path, type_names)
+
+    def _add_corresponding_type_rules(self, units: UnitLibrary) -> bool:
+        """
+        GAFF/GAFF2: parameters for the angles/dihedrals moltemplate left
+        out, taken from corresponding atom types as parmchk2 does (e.g.
+        X-c2-os-X for the cc-cd-os-cd torsion of furan).  They are written
+        to <ff>_corresponding.lt, imported by system.lt after the force
+        field.  Returns whether any were added (moltemplate must then run
+        again).
+        """
+        if units.force_field not in ("gaff", "gaff2") or not units.monomer_files:
+            return False
+        missing = self._missing_organic_terms(units)
+        if not missing or not any(missing.values()):
+            return False
+        from ..forcefields.gaff_analysis import GAFFAnalyzer
+        text, filled = GAFFAnalyzer(
+            str(self.moltemplate_dir), self.path_master, units.force_field
+        ).corresponding_type_rules(missing)
+        if not filled:
+            return False
+
+        ff_lt = FORCE_FIELD_REGISTRY[units.force_field]["lt_file"]
+        corr_lt = f"{Path(ff_lt).stem}_corresponding.lt"
+        (self.moltemplate_dir / corr_lt).write_text(text)
+        system_lt = self.moltemplate_dir / "system.lt"
+        lines = system_lt.read_text().splitlines(keepends=True)
+        at = next((i + 1 for i, line in enumerate(lines)
+                   if line.strip() == f'import "{ff_lt}"'), 0)
+        lines.insert(at, f'import "{corr_lt}"\n')
+        system_lt.write_text("".join(lines))
+
+        shown = [f"{'-'.join(types)} x{missing[kind][types]} <- {source}"
+                 for kind, types, source in filled]
+        more = f", ... ({len(shown)} in all)" if len(shown) > 12 else ""
+        logger.warning(
+            f"{units.force_field} has no parameters for {len(filled)} "
+            f"angle/dihedral type(s) of this system; using those of "
+            f"corresponding atom types, as parmchk2 does: "
+            f"{', '.join(shown[:12])}{more}. These are approximate "
+            f"(listed in {corr_lt}); fit them if the terms matter."
+        )
+        return True
+
     def _warn_missing_bonded_terms(self, units: UnitLibrary) -> None:
         """
         Warn when moltemplate left angles/dihedrals out of system.data.
 
         moltemplate only creates a term when a "By Type" rule matches its
         atom types, so a combination the force field has no parameters for
-        is silently missing. Only the organic units' atom types are
-        checked (inorganic slabs/particles legitimately have none).
+        is silently missing.
         """
         if units.force_field not in _TABLE_FORCE_FIELDS or not units.monomer_files:
             return
-        data_path = self.moltemplate_dir / "system.data"
-        if not data_path.is_file():
-            return
-        type_names = set()
-        for rel in units.monomer_files:
-            path = self.moltemplate_dir / rel
-            if path.is_file():
-                type_names |= extract_atom_types_from_lt(str(path))
-        missing = missing_bonded_terms(data_path, type_names)
-        if any(missing.values()):
+        missing = self._missing_organic_terms(units)
+        if missing and any(missing.values()):
             logger.warning(
                 f"No {units.force_field} parameters for "
                 f"{format_missing(missing)}: moltemplate left these terms "

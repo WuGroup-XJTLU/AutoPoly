@@ -56,6 +56,32 @@ EQUIVALENT_TYPES: Dict[str, Tuple[str, ...]] = {
     "sp": ("ss",), "sq": ("ss",),
 }
 
+#: Corresponding atom types of parmchk2 (the "CORR" entries of
+#: PARMCHK.DAT, AmberTools 26) for the GAFF/GAFF2 types whose angles and
+#: torsions gaff.dat/gaff2.dat often lack: small-ring sp3 carbons (cx, cy),
+#: the conjugated pairs (cc/cd, ce/cf, cg/ch, cp/cq, nc/nd, ne/nf, pc/pd,
+#: pe/pf), small-ring sp2 carbons (cu, cv) and conjugated S (sx, sy).
+#: Unlike an equivalent type, a corresponding type is only similar, so it
+#: is used just for terms the file has no rule for (see
+#: GAFFAnalyzer.corresponding_type_rules). Each list is ordered by
+#: parmchk2's torsion penalty, lowest first.
+CORRESPONDING_TYPES: Dict[str, Tuple[str, ...]] = {
+    "cx": ("c3", "cy"), "cy": ("c3", "cx"),
+    "cc": ("cd", "ce", "cf", "c2", "ca", "cp", "cq"),
+    "cd": ("cc", "cf", "ce", "c2", "ca", "cp", "cq"),
+    "ce": ("cc", "cd", "c2", "cf", "ca", "cp", "cq"),
+    "cf": ("cd", "cc", "c2", "ce", "ca", "cp", "cq"),
+    "cp": ("cq", "ca", "c2"), "cq": ("cp", "ca", "c2"),
+    "cg": ("ch", "c1"), "ch": ("cg", "c1"),
+    "cu": ("c2", "ce", "cf", "cc", "cd", "ca"),
+    "cv": ("c2", "ce", "cf", "cc", "cd", "ca"),
+    "nc": ("nd", "nb", "n2", "ne", "nf"), "nd": ("nc", "nb", "n2", "nf", "ne"),
+    "ne": ("nb", "nf", "n2", "nc", "nd"), "nf": ("nb", "ne", "n2", "nd", "nc"),
+    "pc": ("pd", "pb", "p2", "pe", "pf"), "pd": ("pc", "pb", "p2", "pf", "pe"),
+    "pe": ("pb", "pf", "p2", "pc", "pd"), "pf": ("pb", "pe", "p2", "pd", "pc"),
+    "sx": ("s4", "s2", "s6", "sy"), "sy": ("s2", "s6", "sx", "s4"),
+}
+
 
 class GAFFAnalyzer:
     """
@@ -439,6 +465,118 @@ class GAFFAnalyzer:
 
         derived.sort(key=lambda d: (-d[0], d[1]))
         return ([c for d in derived for c in d[2]], [d[3] for d in derived])
+
+    def corresponding_type_rules(
+        self, missing: Dict[str, Dict[Tuple[str, ...], int]]
+    ) -> Tuple[str, List[Tuple[str, Tuple[str, ...], str]]]:
+        """
+        parmchk2-style parameters for angles and dihedrals with no rule.
+
+        For each missing term (e.g. the dihedral cc-cd-os-cd of furan, for
+        which gaff.dat has no X-cd-os-X), the rule of the full parameter
+        file that matches it best is chosen, where each position matches
+        exactly, through an equivalent type, through a corresponding type
+        (CORRESPONDING_TYPES) or through a wildcard.  Candidates are
+        ranked by
+        1. the number of corresponding types at the central position(s)
+           (the atoms that define the term most);
+        2. the number of corresponding types and wildcards at the outer
+           positions (a specific rule beats a generic one);
+        3. how far down the correspondence lists the types are;
+        4. the position in the file (later rules are the more specific).
+        For example cx-cx-c3-hc takes hc-c3-c3-c3, and cc-cd-os-cd takes
+        X-c2-os-X, as parmchk2 does.  parmchk2 weighs further penalties
+        (and its choice can depend on the order it meets the terms), so a
+        few choices can differ from its frcmod.
+
+        Args:
+            missing: {"angle"/"dihedral": {atom types: count}} as returned
+                by pipeline.topology_check.missing_bonded_terms.
+
+        Returns:
+            (moltemplate text that adds one rule per filled term to the
+            force-field object, [(kind, atom types, source rule name)]).
+        """
+        entry = FORCE_FIELD_REGISTRY[self.force_field]
+        src = Path(self.path_master) / "moltemplate" / "force_fields" / entry["lt_file"]
+        sections = self.parse_gaff_lt_sections(str(src))
+        settings, by_type, filled = [], {}, []
+        for kind, n_atoms in (("angle", 3), ("dihedral", 4)):
+            targets = sorted(missing.get(kind) or ())
+            if not targets:
+                continue
+            prefix = f"@{kind}:"
+            coeffs: Dict[str, List[str]] = {}
+            for line in sections[f"{kind}_coeffs"]:
+                ref = self._extract_reference_name(line, prefix)
+                if ref and f"{kind}_coeff" in line:
+                    coeffs.setdefault(ref, []).append(line.strip())
+            rules = []
+            for line in sections[f"{kind}_definitions"]:
+                ref = self._extract_reference_name(line, prefix)
+                types = tuple(self._extract_atom_types(line))
+                if ref in coeffs and len(types) == n_atoms:
+                    rules.append((ref, types))
+            for target in targets:
+                best = None
+                for index, (ref, types) in enumerate(rules):
+                    for oriented in (types, types[::-1]):
+                        score = self._correspondence_score(target, oriented)
+                        if score is not None:
+                            key = score + (-index,)
+                            if best is None or key < best[0]:
+                                best = (key, ref)
+                if best is None:
+                    continue
+                ref = best[1]
+                name = f"{'-'.join(target)}_corr_{ref}"
+                settings += [line.replace(f"{prefix}{ref}", f"{prefix}{name}", 1)
+                             for line in coeffs[ref]]
+                atoms = " ".join(f"@atom:{t}" for t in target)
+                by_type.setdefault(kind, []).append(f"{prefix}{name} {atoms}")
+                filled.append((kind, tuple(target), ref))
+        if not filled:
+            return "", []
+        out = [f"# parmchk2-style parameters from corresponding atom types "
+               f"(written by AutoPoly; see GAFFAnalyzer.corresponding_type_rules)",
+               f"{entry['inherits']} {{", '  write_once("In Settings") {']
+        out += [f"    {line}" for line in settings]
+        out.append("  }")
+        for kind, lines in by_type.items():
+            out.append(f'  write_once("Data {kind.capitalize()}s By Type") {{')
+            out += [f"    {line}" for line in lines]
+            out.append("  }")
+        out.append("}")
+        return "\n".join(out) + "\n", filled
+
+    @staticmethod
+    def _correspondence_score(
+        target: Tuple[str, ...], rule: Tuple[str, ...]
+    ) -> Optional[Tuple[int, int, int]]:
+        """
+        (central corresponding types, outer corresponding types plus
+        wildcards, summed correspondence ranks) of matching ``rule`` to
+        ``target`` position by position, or None if it does not match.
+        """
+        central = {1} if len(target) == 3 else {1, 2}
+        n_central = n_outer = rank = 0
+        for pos, (t, r) in enumerate(zip(target, rule)):
+            if r == t or r in EQUIVALENT_TYPES.get(t, ()):
+                continue
+            if r == "*":
+                if pos in central:
+                    return None
+                n_outer += 1
+                continue
+            corr = CORRESPONDING_TYPES.get(t, ())
+            if r not in corr:
+                return None
+            rank += corr.index(r) + 1
+            if pos in central:
+                n_central += 1
+            else:
+                n_outer += 1
+        return (n_central, n_outer, rank)
 
     def _filter_lines_by_reference(
         self,
