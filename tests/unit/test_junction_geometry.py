@@ -104,6 +104,10 @@ PE = ["CC[*]"] + ["[*]CC[*]"] * 10 + ["[*]CC"]
 PEO = ["CCO[*]"] + ["[*]CCO[*]"] * 8 + ["[*]CCO"]
 PS = (["CC(c1ccccc1)[*]"] + ["[*]CC([*])c1ccccc1"] * 6
       + ["[*]CC(c1ccccc1)"])
+# deterministic placement found no overlap-free junction torsion among
+# (180, +-60, +-120, 0): neighbouring ester O 1.44 A apart
+PMMA = (["CC(C)(C(=O)OC)[*]"] + ["[*]CC(C)(C(=O)OC)[*]"] * 6
+        + ["[*]CC(C)C(=O)OC"])
 
 
 # ----------------------------------------------------------------------
@@ -183,7 +187,8 @@ class TestChainAtomsOverlap:
 # ----------------------------------------------------------------------
 # Built chains (GeometryBuilder)
 # ----------------------------------------------------------------------
-@pytest.mark.parametrize("sequence", [PE, PEO], ids=["pe", "peo"])
+@pytest.mark.parametrize("sequence", [PE, PEO, PMMA],
+                         ids=["pe", "peo", "pmma"])
 @pytest.mark.parametrize("mc", [False, True], ids=["det", "mc"])
 class TestBuiltChainJunctions:
     def test_junction_bonds_angles_and_contacts(self, tmp_path, sequence, mc):

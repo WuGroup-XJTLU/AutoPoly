@@ -381,9 +381,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to `geometry.json` as `open_valence`. Both placement modes join
   monomers across a bond of covalent length along these directions
   (junction angles from the embedded geometry, ~tetrahedral for sp3) and
-  choose only the junction torsion: trans first (deterministic) or
-  uniform random (MC), with an atom-level van der Waals overlap test and
-  backtracking. With MC growth a vinyl-type monomer gets one 150 deg
+  choose only the junction torsion: trans first, then the other
+  staggered values and a 5 deg grid (deterministic; PMMA's neighbouring
+  ester groups clash at every staggered value) or uniform random (MC),
+  with an atom-level van der Waals overlap test and backtracking. With MC growth a vinyl-type monomer gets one 150 deg
   backbone torsion, since an all-anti two-atom backbone keeps consecutive
   junction bonds parallel (straight crankshaft chains). The same builds
   now have every heavy-atom angle within 103.7-127.3 deg, no atom pair

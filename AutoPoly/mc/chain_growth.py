@@ -557,8 +557,14 @@ MAX_BACKTRACKS_PER_MONOMER = 10
 
 #: Junction torsions (deg) tried in order by deterministic placement:
 #: trans first, then the gauche pair, then the remaining staggered/eclipsed
-#: values when the side groups clash.
-DETERMINISTIC_TORSIONS = (180.0, 60.0, -60.0, 120.0, -120.0, 0.0)
+#: values when the side groups clash, then a 5 deg grid (nearest to trans
+#: first) for bulky monomers that clash at all six (PMMA's neighbouring
+#: ester groups did: O-O 1.44 A).
+_PREFERRED_TORSIONS = (180.0, 60.0, -60.0, 120.0, -120.0, 0.0)
+DETERMINISTIC_TORSIONS = _PREFERRED_TORSIONS + tuple(sorted(
+    (float(t) for t in range(-175, 180, 5)
+     if float(t) not in _PREFERRED_TORSIONS),
+    key=lambda t: (180.0 - abs(t), t)))
 
 
 def junction_bond_length(element_a: str, element_b: str) -> float:
