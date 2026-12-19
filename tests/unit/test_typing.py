@@ -139,32 +139,39 @@ class TestTyping:
         assert any(abs(q) > 1e-6 for _, _, q in rows)
 
     @pytest.mark.parametrize(
-        "smiles,n_alpha_h",
+        "smiles,n_alpha_h,h_type",
         [
-            ("CCNC(=O)C", 2),
-            ("CNC(=O)C", 3),
-            ("CCN(CC)C(=O)C", 4),
+            ("CCNC(=O)C", 2, "@atom:60"),
+            ("CNC(=O)C", 3, "@atom:60"),
+            ("CCN(CC)C(=O)C", 4, "@atom:1042"),
         ],
     )
-    def test_oplsaa_amide_n_alkyl_h_types(self, smiles, n_alpha_h):
-        """H on the C adjacent to amide/urea N use OPLS-AA type 911."""
+    def test_oplsaa_amide_n_alkyl_h_types(self, smiles, n_alpha_h, h_type):
+        """
+        H on the C bonded to an amide N: alkane H (OPLS/2020 type 60) in
+        secondary amides, "H on CT: tertiary amide" (1042) in tertiary ones.
+
+        911 is the alpha H of amines (different LJ); secondary-amide alkyl
+        groups take alkane parameters with the 242/244 carbons.
+        """
         mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
         typer = SMARTSTyper("oplsaa", verbose=False)
         typer.assign_atom_types(mol)
 
-        types = []
-        for atom in mol.GetAtoms():
-            assert atom.HasProp("AtomType"), (
-                f"atom {atom.GetIdx()} ({atom.GetSymbol()}) is untyped"
-            )
-            types.append(atom.GetProp("AtomType"))
-
-        assert types.count("@atom:911") == n_alpha_h
-        charge = sum(typer.charge_dict.get(t, 0.0) for t in types)
+        types = [atom.GetProp("AtomType") for atom in mol.GetAtoms()]
+        alpha_h = [
+            types[h.GetIdx()]
+            for n in mol.GetAtoms() if n.GetSymbol() == "N"
+            for c in n.GetNeighbors() if c.GetSymbol() == "C" and not c.GetIsAromatic()
+            and not any(o.GetSymbol() == "O" for o in c.GetNeighbors())
+            for h in c.GetNeighbors() if h.GetSymbol() == "H"
+        ]
+        assert alpha_h == [h_type] * n_alpha_h
+        charge = sum(typer.charge_dict[t] for t in types)
         assert charge == pytest.approx(0.0, abs=1e-6)
 
     def test_oplsaa_pu_fragment_has_no_placeholder_hydrogens(self, tmp_path):
-        """Carbamate N-alkyl C-H in a PU fragment type as 911, not '@atom:h'."""
+        """Carbamate N-alkyl CH2 in a PU fragment: 244 with alkane H, no placeholders."""
         system = System(out=str(tmp_path / "out"))
         fragment = Molecule(
             Count=1,
@@ -179,8 +186,10 @@ class TestTyping:
         build_dir = Path(geom.dir).parent / "build" / "oplsaa"
         types = Counter(row[1] for row in _lt_atom_types(build_dir / "pu_frag.lt"))
         assert types["@atom:h"] == 0
-        assert types["@atom:911"] == 4
+        assert types["@atom:911"] == 0
         assert types["@atom:244"] == 2
+        charges = [row[2] for row in _lt_atom_types(build_dir / "pu_frag.lt")]
+        assert round(sum(charges), 4) == 0
 
     def test_multi_ff_typing_from_one_geometry(self, tmp_path):
         """One geometry can be typed under multiple force fields."""
@@ -216,7 +225,6 @@ class TestTyping:
         geom = GeometryBuilder(
             system, "sol", GeometryConfig(use_mc_chain_growth=False)
         ).build([water])
-        # GAFF has water types (ow/hw); the OPLS-AA table does not (below).
         library = UnitTyper(geom.dir, "gaff").type()
 
         water_units = [u for u in library.units if u.id == "water"]
@@ -228,13 +236,24 @@ class TestTyping:
         types = [row[1] for row in _lt_atom_types(build_dir / "water.lt")]
         assert types == ["@atom:ow", "@atom:hw", "@atom:hw"]
 
-    def test_untyped_molecule_raises(self, tmp_path):
-        """Atoms the table cannot type stop stage 2 (no '@atom:o' placeholder)."""
+    def test_oplsaa_water_is_tip3p(self, tmp_path):
         system = System(out=str(tmp_path / "out"))
-        water = Molecule(Count=1, Smiles="O", Name="water")
+        water = Molecule(Count=2, Smiles="O", Name="water")
         geom = GeometryBuilder(
             system, "sol", GeometryConfig(use_mc_chain_growth=False)
         ).build([water])
+        UnitTyper(geom.dir, "oplsaa").type()
+        rows = _lt_atom_types(Path(geom.dir).parent / "build" / "oplsaa" / "water.lt")
+        assert [r[1] for r in rows] == ["@atom:9999", "@atom:9998", "@atom:9998"]
+        assert [r[2] for r in rows] == [-0.834, 0.417, 0.417]
+
+    def test_untyped_molecule_raises(self, tmp_path):
+        """Atoms the table cannot type stop stage 2 (no element placeholder)."""
+        system = System(out=str(tmp_path / "out"))
+        phosphate = Molecule(Count=1, Smiles="COP(=O)(OC)OC", Name="tmp")
+        geom = GeometryBuilder(
+            system, "sol", GeometryConfig(use_mc_chain_growth=False)
+        ).build([phosphate])
         with pytest.raises(AtomTypingError, match="match no oplsaa atom-type rule"):
             UnitTyper(geom.dir, "oplsaa").type()
 
