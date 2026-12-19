@@ -31,6 +31,7 @@ import fnmatch
 import os
 import pickle
 import re
+from fnmatch import fnmatchcase
 from pathlib import Path
 import subprocess
 import numpy as np
@@ -231,14 +232,17 @@ class ForceFieldManager:
         """
         Creates a subset of DREIDING parameters based on the monomer topology.
 
-        DREIDING uses atom types like C_3, O_3, H with dihedrals defined by
-        the two central atoms (outer atoms use wildcards). This method:
-        1. Extracts atom types used in monomers
-        2. Filters masses, pair_coeffs, bonds, angles by used types
-        3. Filters dihedrals by actual central bond pairs (the main source of over-inclusion)
-        4. Keeps generic improper definitions (only 3 types)
+        dreiding.lt defines its terms with moltemplate wildcards (C_3*,
+        *_2*, *_hd, C_R*_b1, ...).  This method:
+        1. Extracts the atom types used in the monomers
+        2. Keeps every mass, pair_coeff, bond, angle, dihedral and improper
+           line whose @atom: patterns all match a used type (an explicit
+           unused type on a kept line would be created without a mass)
+        3. Declares the hbond/dreiding/lj sub-style only when H-bond
+           donor/acceptor pair_coeffs are kept (LAMMPS rejects an unused
+           hybrid sub-style)
 
-        Falls back to full dreiding.lt if errors occur or model is not set.
+        Raises WorkflowError if the subset cannot be written.
         """
         dreiding_src = Path(self.path_oplsaaprm)
         dreiding_dst = Path(self.path_cwd) / "dreiding.lt"
@@ -266,29 +270,10 @@ class ForceFieldManager:
             if not atom_types:
                 raise GenerationError("  No atom types found in monomer files. Cannot create force field subset.")
 
-            # Step 2: Build bond graph and extract bond pairs for dihedral filtering
-            bond_pairs: Set[Tuple[str, str]] = set()
-            for filepath in monomer_files:
-                try:
-                    graph = self._build_dreiding_bond_graph(filepath)
-                    # Extract actual bond pairs (central bonds for dihedrals)
-                    for atom_id, (atom_type, neighbors) in graph.items():
-                        for neighbor_id in neighbors:
-                            neighbor_type = graph[neighbor_id][0]
-                            # Normalize pair
-                            if atom_type <= neighbor_type:
-                                bond_pairs.add((atom_type, neighbor_type))
-                            else:
-                                bond_pairs.add((neighbor_type, atom_type))
-                except Exception as e:
-                    logger.warning(f"  Could not build graph from {filepath}: {e}")
-
-            logger.info(f"  Found {len(bond_pairs)} unique bond pairs")
-
-            # Step 3: Parse dreiding.lt and filter sections
+            # Step 2: Parse dreiding.lt and filter sections
             sections = self._parse_dreiding_lt_sections(str(dreiding_src))
 
-            # Step 4: Write filtered output
+            # Step 3: Write filtered output
             with open(dreiding_dst, 'w') as f:
                 # Header comment
                 f.write("# DREIDING Force Field Subset\n")
@@ -298,9 +283,19 @@ class ForceFieldManager:
 
                 f.write("DREIDING {\n\n")
 
-                # Write Init section unchanged
+                # Write Init section; LAMMPS aborts on an unused hybrid
+                # sub-style, so hbond/dreiding/lj is declared only when
+                # donor-acceptor pair_coeffs are written (see below)
+                has_hbond = any(
+                    'hbond/dreiding' in line
+                    and self._dreiding_line_matches(line, atom_types)
+                    for line in sections['pair_coeffs']
+                )
                 f.write("  write_once(\"In Init\") {\n")
                 for line in sections['init']:
+                    if not has_hbond and line.startswith('pair_style'):
+                        line = re.sub(
+                            r'\s+hbond/dreiding/lj(\s+[-+0-9.eE]+)*', '', line)
                     f.write(f"    {line}\n")
                 f.write("  } # End of init\n\n")
 
@@ -321,20 +316,21 @@ class ForceFieldManager:
                 # Filter and write Pair Coeffs
                 f.write("  write_once(\"In Settings\") {\n")
                 pair_count = 0
+                hbond_count = 0
                 for line in sections['pair_coeffs']:
                     if 'pair_coeff' in line and '@atom:' in line:
-                        parts = line.split('@atom:')
-                        if len(parts) >= 3:
-                            type1 = parts[1].split()[0]
-                            type2 = parts[2].split()[0]
-                            if self._dreiding_type_matches(type1, atom_types) and \
-                               self._dreiding_type_matches(type2, atom_types):
-                                f.write(f"\t{line}\n")
-                                pair_count += 1
+                        # hbond/dreiding/lj lines name the H type as a third
+                        # @atom: token; every token must match a used type
+                        if self._dreiding_line_matches(line, atom_types):
+                            f.write(f"\t{line}\n")
+                            pair_count += 1
+                            if 'hbond/dreiding' in line:
+                                hbond_count += 1
                     else:
                         f.write(f"\t{line}\n")
                 f.write("  } # End of pair_coeffs\n\n")
-                logger.info(f"  Pair coeffs: {pair_count} (from {len(sections['pair_coeffs'])})")
+                logger.info(f"  Pair coeffs: {pair_count} (from {len(sections['pair_coeffs'])}), "
+                            f"{hbond_count} hbond/dreiding/lj")
 
                 # Filter and write Bond definitions
                 f.write("  write_once(\"Data Bonds By Type\") {\n")
@@ -342,16 +338,11 @@ class ForceFieldManager:
                 kept_bonds: Set[str] = set()
                 for line in sections['bond_defs']:
                     if '@bond:' in line and '@atom:' in line:
-                        parts = line.split('@atom:')
-                        if len(parts) >= 3:
-                            type1 = parts[1].split()[0]
-                            type2 = parts[2].split()[0]
-                            if self._dreiding_type_matches(type1, atom_types) and \
-                               self._dreiding_type_matches(type2, atom_types):
-                                bond_name = line.split('@bond:')[1].split()[0]
-                                kept_bonds.add(bond_name)
-                                f.write(f"\t{line}\n")
-                                bond_def_count += 1
+                        if self._dreiding_line_matches(line, atom_types):
+                            bond_name = line.split('@bond:')[1].split()[0]
+                            kept_bonds.add(bond_name)
+                            f.write(f"\t{line}\n")
+                            bond_def_count += 1
                 f.write("  } # End of bond defs\n\n")
                 logger.info(f"  Bond defs: {bond_def_count} (from {len(sections['bond_defs'])})")
 
@@ -375,18 +366,11 @@ class ForceFieldManager:
                 kept_angles: Set[str] = set()
                 for line in sections['angle_defs']:
                     if '@angle:' in line and '@atom:' in line:
-                        parts = line.split('@atom:')
-                        if len(parts) >= 4:
-                            type1 = parts[1].split()[0]
-                            type2 = parts[2].split()[0]
-                            type3 = parts[3].split()[0]
-                            if self._dreiding_type_matches(type1, atom_types) and \
-                               self._dreiding_type_matches(type2, atom_types) and \
-                               self._dreiding_type_matches(type3, atom_types):
-                                angle_name = line.split('@angle:')[1].split()[0]
-                                kept_angles.add(angle_name)
-                                f.write(f"\t{line}\n")
-                                angle_def_count += 1
+                        if self._dreiding_line_matches(line, atom_types):
+                            angle_name = line.split('@angle:')[1].split()[0]
+                            kept_angles.add(angle_name)
+                            f.write(f"\t{line}\n")
+                            angle_def_count += 1
                 f.write("  } # End of angle defs\n\n")
                 logger.info(f"  Angle defs: {angle_def_count} (from {len(sections['angle_defs'])})")
 
@@ -404,25 +388,24 @@ class ForceFieldManager:
                 f.write("  } # End of angle_coeffs\n\n")
                 logger.info(f"  Angle coeffs: {angle_coeff_count}")
 
-                # Filter Dihedral definitions - this is the key reduction
-                # DREIDING dihedrals use @atom:* for outer atoms, so filter by central pair
+                # Filter Dihedral definitions by their atom patterns.  The
+                # central pair is not checked against the monomer bond
+                # graphs: bonds between monomers (e.g. nylon's amide C-N)
+                # are in no single monomer file, and the type filter alone
+                # keeps only tens of the ~17500 definitions.  Outer atoms
+                # are explicit in some definitions (@atom:B_3 @atom:C_R*
+                # @atom:C_3* @atom:*); an unused explicit type would be
+                # created by moltemplate without a mass.
                 f.write("  write_once(\"Data Dihedrals By Type\") {\n")
                 dihedral_def_count = 0
                 kept_dihedrals: Set[str] = set()
                 for line in sections['dihedral_defs']:
                     if '@dihedral:' in line and '@atom:' in line:
-                        parts = line.split('@atom:')
-                        if len(parts) >= 5:
-                            # DREIDING format: @dihedral:X-Y @atom:* @atom:X @atom:Y @atom:*
-                            # Central atoms are at positions 2 and 3 (1-indexed)
-                            type2 = parts[2].split()[0]
-                            type3 = parts[3].split()[0]
-                            # Check if this central bond pair exists in our topology
-                            if self._dreiding_dihedral_matches(type2, type3, bond_pairs, atom_types):
-                                dihedral_name = line.split('@dihedral:')[1].split()[0]
-                                kept_dihedrals.add(dihedral_name)
-                                f.write(f"\t{line}\n")
-                                dihedral_def_count += 1
+                        if self._dreiding_line_matches(line, atom_types):
+                            dihedral_name = line.split('@dihedral:')[1].split()[0]
+                            kept_dihedrals.add(dihedral_name)
+                            f.write(f"\t{line}\n")
+                            dihedral_def_count += 1
                 f.write("  } # End of dihedral defs\n\n")
                 logger.info(f"  Dihedral defs: {dihedral_def_count} (from {len(sections['dihedral_defs'])})")
 
@@ -440,16 +423,21 @@ class ForceFieldManager:
                 f.write("  } # End of dihedral_coeffs\n\n")
                 logger.info(f"  Dihedral coeffs: {dihedral_coeff_count}")
 
-                # Write Improper definitions (keep all - only 3 generic types)
+                # Write Improper definitions (X_2, X_R, C_31) whose types are used
                 f.write("  write_once(\"Data Impropers By Type (cenIsortJKL.py)\") {\n")
+                kept_impropers: Set[str] = set()
                 for line in sections['improper_defs']:
-                    f.write(f"\t{line}\n")
+                    if self._dreiding_line_matches(line, atom_types):
+                        kept_impropers.add(line.split('@improper:')[1].split()[0])
+                        f.write(f"\t{line}\n")
                 f.write("  } # End of improper defs\n\n")
 
                 # Write Improper Coeffs
                 f.write("  write_once(\"In Settings\") {\n")
                 for line in sections['improper_coeffs']:
-                    f.write(f"\t{line}\n")
+                    if '@improper:' not in line or \
+                       line.split('@improper:')[1].split()[0] in kept_impropers:
+                        f.write(f"\t{line}\n")
                 f.write("  } # End of improper_coeffs\n\n")
 
                 f.write("}  # DREIDING\n")
@@ -464,17 +452,6 @@ class ForceFieldManager:
 
         except Exception as e:
             raise WorkflowError(f"Error in make_dreiding_subset: {str(e)}") from e
-
-    def _build_dreiding_bond_graph(self, filepath: str) -> Dict[str, Tuple[str, List[str]]]:
-        """Build a bond connectivity graph from a DREIDING monomer .lt file.
-
-        Args:
-            filepath: Path to monomer .lt file
-
-        Returns:
-            Dictionary mapping atom_id -> (atom_type, [neighbor_atom_ids])
-        """
-        return parse_bond_graph(filepath)
 
     def _parse_dreiding_lt_sections(self, dreiding_file: str) -> Dict[str, List[str]]:
         """Parse dreiding.lt file into sections.
@@ -577,78 +554,28 @@ class ForceFieldManager:
     def _dreiding_type_matches(self, pattern: str, used_types: Set[str]) -> bool:
         """Check if a DREIDING atom type pattern matches any used types.
 
-        DREIDING uses wildcards like C_3*, O_3*, etc. in pair_coeff.
+        dreiding.lt uses moltemplate wildcards anywhere in a pattern
+        (C_3*, *_2*, *_hd, C_R*_b1, ...).
 
         Args:
-            pattern: Atom type pattern (may contain * wildcard)
+            pattern: Atom type pattern (may contain * or ? wildcards)
             used_types: Set of atom types actually used
 
         Returns:
             True if pattern matches at least one used type
         """
-        if pattern == '*':
-            return True  # Universal wildcard
+        return any(fnmatchcase(t, pattern) for t in used_types)
 
-        if '*' in pattern:
-            # Pattern like C_3* matches C_3, C_32, C_33, etc.
-            prefix = pattern.rstrip('*')
-            for used_type in used_types:
-                if used_type.startswith(prefix):
-                    return True
-            return False
-        else:
-            # Exact match
-            return pattern in used_types
+    def _dreiding_line_matches(self, line: str, used_types: Set[str]) -> bool:
+        """True if every @atom: pattern on a dreiding.lt line matches a used type.
 
-    def _dreiding_dihedral_matches(self, type2: str, type3: str,
-                                   bond_pairs: Set[Tuple[str, str]],
-                                   atom_types: Set[str]) -> bool:
-        """Check if a DREIDING dihedral's central bond pair matches our topology.
-
-        DREIDING dihedrals use wildcards for outer atoms, so we only need to check
-        the central bond pair.
-
-        Args:
-            type2: Central atom type 2 (may have wildcard like C_3*)
-            type3: Central atom type 3 (may have wildcard like O_3*)
-            bond_pairs: Set of actual bond pairs in our topology
-            atom_types: Set of atom types used
-
-        Returns:
-            True if this dihedral's central bond exists in our topology
+        Any explicit (wildcard-free) @atom: name that moltemplate reads
+        defines that atom type, so a kept line must not name an unused one.
         """
-        # First check if types match any used atom types
-        type2_matches = self._dreiding_type_matches(type2, atom_types)
-        type3_matches = self._dreiding_type_matches(type3, atom_types)
-
-        if not (type2_matches and type3_matches):
-            return False
-
-        # Check if any actual bond pair matches this pattern
-        for pair in bond_pairs:
-            p1, p2 = pair
-            # Check both directions
-            if (self._pattern_matches_type(type2, p1) and self._pattern_matches_type(type3, p2)) or \
-               (self._pattern_matches_type(type2, p2) and self._pattern_matches_type(type3, p1)):
-                return True
-        return False
-
-    def _pattern_matches_type(self, pattern: str, actual_type: str) -> bool:
-        """Check if a pattern matches an actual atom type.
-
-        Args:
-            pattern: Pattern (may have * wildcard)
-            actual_type: Actual atom type
-
-        Returns:
-            True if pattern matches the type
-        """
-        if pattern == '*':
-            return True
-        if '*' in pattern:
-            prefix = pattern.rstrip('*')
-            return actual_type.startswith(prefix)
-        return pattern == actual_type
+        patterns = [part.split()[0] for part in line.split('@atom:')[1:]]
+        return bool(patterns) and all(
+            self._dreiding_type_matches(p, used_types) for p in patterns
+        )
 
     def make_compass_subset(self) -> None:
         """
@@ -727,7 +654,7 @@ class ForceFieldManager:
             logger.info(f"  Dihedral classes: {sorted(dihedral_classes)}")
             logger.info(f"  Improper classes: {sorted(improper_classes)}")
 
-            # Step 4: Write filtered output
+            # Step 3: Write filtered output
             with open(compass_dst, 'w') as f:
                 # Header
                 f.write("# COMPASS Force Field Subset\n")
@@ -963,7 +890,7 @@ class ForceFieldManager:
             logger.info(f"  Angle classes: {sorted(angle_classes)}")
             logger.info(f"  Dihedral classes: {sorted(dihedral_classes)}")
 
-            # Step 4: Write filtered output
+            # Step 3: Write filtered output
             with open(dst_lt, 'w') as f:
                 # Header
                 f.write(f"# {ff_name} Force Field Subset\n")
