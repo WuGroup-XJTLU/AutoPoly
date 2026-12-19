@@ -132,6 +132,13 @@ class _CappedConformerGenerator(ConformerGenerator):
     BACKBONE_TORSIONS. (In bisphenol A, anti aryl-C(CH3)2 torsions put a
     ring H 0.5 A from a methyl H.)
 
+    Each embedded conformer of the capped fragment is relaxed with MMFF94
+    (UFF where MMFF94 has no parameters) before its backbone torsions are
+    set: ETKDG alone leaves bond angles several degrees off (C-C-C and
+    C-O-C from 104 to 118 deg), the open valences (cap directions) inherit
+    those errors, and junction angles followed them -- up to 124 deg at a
+    PEO ether O, depending on the RDKit version's embedding.
+
     Several conformers are embedded; conformers without overlaps are
     preferred, and for a fragment with two connection atoms the one whose
     copies join best is kept (largest atom clearance
@@ -227,6 +234,7 @@ class _CappedConformerGenerator(ConformerGenerator):
         if not conf_ids:
             capped = super().generate_conformer(capped)
             conf_ids = [capped.GetConformer().GetId()]
+        self._relax(capped)
 
         best = None
         for cid in conf_ids:
@@ -242,6 +250,26 @@ class _CappedConformerGenerator(ConformerGenerator):
             if best is None or (clear, score) > (best[0], best[1] + 1e-9):
                 best = (clear, score, pos[:n].copy(), valences)
         return best[2], best[3]
+
+    #: Iteration cap of the MMFF94/UFF relaxation (capped fragments
+    #: converge well within it).
+    RELAX_ITERATIONS = 2000
+
+    @classmethod
+    def _relax(cls, capped: Chem.Mol) -> None:
+        """
+        Relax every conformer of ``capped`` in place with MMFF94, else UFF;
+        left as embedded when neither force field covers the fragment.
+        """
+        if AllChem.MMFFHasAllMoleculeParams(capped):
+            AllChem.MMFFOptimizeMoleculeConfs(
+                capped, numThreads=1, maxIters=cls.RELAX_ITERATIONS)
+        elif AllChem.UFFHasAllMoleculeParams(capped):
+            AllChem.UFFOptimizeMoleculeConfs(
+                capped, numThreads=1, maxIters=cls.RELAX_ITERATIONS)
+        else:
+            logger.debug("No MMFF94/UFF parameters for a capped fragment; "
+                         "its ETKDG geometry is used unrelaxed")
 
     @staticmethod
     def clearance(mol: Chem.Mol, pos: np.ndarray) -> float:

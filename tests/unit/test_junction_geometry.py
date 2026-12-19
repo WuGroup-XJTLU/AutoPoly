@@ -319,3 +319,29 @@ class TestOpenValenceRecord:
                 if v["variant_type"] in ("first", "last")}
         assert ends["first"]["left"] is None
         assert ends["last"]["right"] is None
+
+    @pytest.mark.parametrize("sequence", [PE, PEO, PMMA],
+                             ids=["pe", "peo", "pmma"])
+    def test_open_valences_from_relaxed_fragments(self, tmp_path, sequence):
+        """
+        Every open valence makes a near-tetrahedral angle with each heavy
+        neighbour of its (sp3) connection atom.  The capped fragments are
+        relaxed with MMFF94: raw ETKDG angles reached 117.7 deg (PE) and
+        124 deg at PEO junctions, varying with the RDKit release.
+        """
+        variants = _build(tmp_path, sequence, mc=False)["variants"]
+        angles = []
+        for v in variants.values():
+            for side, vec in (v["open_valence"] or {}).items():
+                if vec is None:
+                    continue
+                here = v["connection_atoms"][side]
+                xyz = np.asarray([a["coords"] for a in v["atoms"]])
+                for i, j in v["bonds"]:
+                    if here in (i, j):
+                        nb = j if i == here else i
+                        if v["atoms"][nb]["element"] != "H":
+                            angles.append(_angle(xyz[here] + np.asarray(vec),
+                                                 xyz[here], xyz[nb]))
+        assert angles
+        assert 105.0 < min(angles) and max(angles) < 116.5, angles

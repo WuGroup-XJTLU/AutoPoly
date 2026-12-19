@@ -373,7 +373,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `edihed` 1.9e25 and `eangle` 1017 kcal/mol; 3-chain DOP-10 builds of
   PE, PS, PMMA, PEO and nylon-6 reached `edihed` 2.5e28 (GAFF) and
   `evdwl` 4e13. Fragments are now embedded with every open valence capped
-  by a methyl group (8 ETKDG conformers, backbone torsions anti where
+  by a methyl group (8 ETKDG conformers, each relaxed with MMFF94 -- UFF
+  where MMFF94 has no parameters -- since raw ETKDG bond angles scatter
+  by several degrees and with the RDKit version: C-C-C and C-O-C 104-118
+  deg, 124 deg at a PEO junction under RDKit 2026.09; backbone torsions anti where
   that leaves no atoms of the monomer overlapping and otherwise the
   nearest torsion that does, keeping an overlap-free conformer whose
   copies join best; forcing every torsion anti put a ring H 0.5 A from a
@@ -387,9 +390,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with an atom-level van der Waals overlap test and backtracking. With MC growth a vinyl-type monomer gets one 150 deg
   backbone torsion, since an all-anti two-atom backbone keeps consecutive
   junction bonds parallel (straight crankshaft chains). The same builds
-  now have every heavy-atom angle within 103.7-127.3 deg, no atom pair
-  (beyond 1-3) closer than 1.49 A and `run 0` `edihed` 5-403,
-  `eangle` 53-204 kcal/mol (GAFF and OPLS-AA); DOP-60 MC chains grow
+  now have every heavy-atom angle within 107.5-125.0 deg, no atom pair
+  (beyond 1-3) closer than 1.57 A and `run 0` `ebond` 2-250, `eangle`
+  7-126, `edihed` -23-367 kcal/mol (GAFF and OPLS-AA; without the MMFF94
+  relaxation `ebond` 50-333 and `eangle` 53-199); DOP-60 MC chains grow
   without deterministic fallback. Also fixed:
   `rotation_matrix_to_axis_angle` returned a coordinate axis for 180 deg
   rotations, and the MC growth box is sized from the chain's maximum
@@ -397,8 +401,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   circular placement. Both golden film-on-substrate pipelines are
   re-recorded (RDKit 2024.09.6; the per-stage seeds of #8 had already
   changed their film coordinates): film coordinates and `run 0` energies
-  change (`pe_on_quartz_gaff`: `edihed` 1.9e25 -> 6.1, `eangle` 1017 ->
-  9.2, `ebond` 141 -> 3.5, `evdwl` 2487 -> -354 kcal/mol), slab
+  change (`pe_on_quartz_gaff`: `edihed` 1.9e25 -> 2.5, `eangle` 1017 ->
+  0.8, `ebond` 141 -> 0.8, `evdwl` 2487 -> -355 kcal/mol), slab
   coordinates, types and topology do not, and
   `pe_on_cristobalite_oplsaa_clayff` now stores the corrected CLAYFF
   sigmas directly. (`pe_on_quartz_gaff` also carries the exact charge

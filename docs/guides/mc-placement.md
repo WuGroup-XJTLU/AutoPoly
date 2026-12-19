@@ -33,7 +33,7 @@ generate(
 ## How SAW chain growth works
 
 1. Each chain starts from a random seed monomer.
-2. Every next monomer is joined across a **junction bond** of covalent length that points along the previous monomer's open valence (the direction of the bond cut at its `[*]`, recorded when the fragment is embedded with methyl caps, `open_valence` in `geometry.json`). The junction angles therefore come from the embedded monomer geometry (≈ tetrahedral for sp3 backbones); only the **junction torsion** is sampled, uniformly.
+2. Every next monomer is joined across a **junction bond** of covalent length that points along the previous monomer's open valence (the direction of the bond cut at its `[*]`, recorded when the fragment is embedded with methyl caps and relaxed with MMFF94 (UFF where MMFF94 has no parameters), `open_valence` in `geometry.json`). The junction angles therefore come from the relaxed monomer geometry (≈ tetrahedral for sp3 backbones); only the **junction torsion** is sampled, uniformly.
 3. Each trial is rejected if it leaves the growth box, if monomer spheres collide (with `mc_intrachain_exclude_neighbors`, default 2, bonded neighbors excluded) or if any atom comes closer than 0.65 × the sum of the van der Waals radii to an atom of the chain (pairs within two bonds across the junction excepted).
 4. A monomer with no acceptable torsion makes growth backtrack 1-3 monomers; after repeated failures the chain is retried, and after 5 failed chains it falls back to deterministic placement.
 
