@@ -83,7 +83,7 @@ Valid values: `"oplsaa"`, `"lopls"`, `"gaff"`, `"gaff2"`, `"dreiding"`, `"compas
 
 ### GAFF simulations give poor energies
 
-GAFF/GAFF2 runs use automatically assigned **Gasteiger charges**, which are approximate. For production, compute AM1-BCC charges with Antechamber (or RESP with your QM package) and edit them into `system.in.charges`. See the [Force Fields guide](force-fields.md).
+GAFF/GAFF2 runs use **Gasteiger charges** by default, which are approximate. For production, build with `typer_options={"charge_method": "am1bcc"}` (the charge model GAFF was fitted with; needs AmberTools) or `"nagl"` (OpenFF NAGL), or put RESP charges from your QM package into the charge column of `system.data`. See [Partial charges](force-fields.md#partial-charges).
 
 ## Moltemplate Errors
 

@@ -14,10 +14,12 @@ Beyond the bulk-melt default, `generate()` also accepts:
   regions applied after placement;
 - `box_dims=(lx, ly, lz)` — rectangular boxes (per-axis auto-sizing with
   `None`);
-- `typer_options={...}` — force-field-specific typing options. Used by
-  `force_field="openff"`: `{"offxml": "openff-2.2.1.offxml",
-  "charge_method": "nagl"}` (charge backends: `"nagl"` default,
-  `"am1bcc"`, `"gasteiger"`).
+- `typer_options={...}` — force-field-specific typing options:
+  `"charge_method"` for `"gaff"`, `"gaff2"`, `"dreiding"` and `"openff"`
+  (`"gasteiger"`, `"am1bcc"`, `"nagl"`; DREIDING also `"none"`; see
+  [Partial charges](../guides/force-fields.md#partial-charges)) with an
+  optional `"nagl_model"`; `"typing_backend": "antechamber"` for GAFF/GAFF2;
+  `"offxml"` for OpenFF.
 
 See the [Substrates & Films guide](../guides/substrates.md) for the full
 surface-simulation workflow.

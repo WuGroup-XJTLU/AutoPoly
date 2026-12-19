@@ -92,8 +92,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `UnitTyper`) takes the atom types from an AmberTools antechamber the user
   installed (`antechamber` option, then `$AMBERHOME/bin`, then `PATH`).
   AutoPoly ships no AmberTools binaries, and there is no silent fallback
-  to the SMARTS table. Charges stay Gasteiger and parameters still come
-  from the bundled `.lt` files; types those files do not define are
+  to the SMARTS table. Charges follow `charge_method` and parameters still
+  come from the bundled `.lt` files; types those files do not define are
   rejected. Checked against AmberTools 26.0.
 - **Warning for bonded terms without parameters** — after moltemplate,
   the angles and dihedrals implied by the bonds are compared with
@@ -105,6 +105,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tools/make_gaff_reference.py` writes antechamber's types for 152
   polymer-relevant molecules to `tests/data/gaff_reference_types.json`,
   which `tests/unit/test_gaff_typing.py` checks the tables against.
+
+- **Charge methods for GAFF/GAFF2 and DREIDING** —
+  `typer_options={"charge_method": "am1bcc"}` (AM1-BCC through the OpenFF
+  toolkit; needs AmberTools or OpenEye) or `"nagl"` (OpenFF NAGL, optional
+  `"nagl_model"`) replace the default Gasteiger charges; DREIDING also
+  accepts `"none"`. OPLS-AA, L-OPLS and COMPASS reject the option: their
+  charges are part of the force field.
+- **parmchk2-style parameters for GAFF/GAFF2 angles and dihedrals without
+  a rule** (output change for systems with such terms) — gaff.dat and
+  gaff2.dat leave many torsions to parmchk2's corresponding types, and
+  moltemplate silently dropped them: every torsion across a
+  cyclopropyl/cyclobutyl-CH bond (`cx-cx-c3-hc`), the ring torsions of
+  furan, thiophene and oxazole (`cc-cd-os-cd`, `cd-ss-cd-h4`), the vinyl
+  torsions of styrene and acrylonitrile. After moltemplate, each missing
+  term gets the parameters of the best-matching rule through parmchk2's
+  corresponding types (`PARMCHK.DAT` "CORR"); the rules are written to
+  `gaff_corresponding.lt`/`gaff2_corresponding.lt`, moltemplate runs
+  again, and a warning lists each term with its source. On the test
+  molecules the choices equal AmberTools 26 parmchk2's, except the GAFF2
+  furan/thiophene ring torsions, which take GAFF2's cc/cd-swapped ring
+  torsion instead of a vinyl-ether one.
+- **Typing-table generators** — `tools/generate_opls_fdefn.py` (OPLS-AA
+  and L-OPLS tables and charge pickles), `tools/make_opls_reference.py`
+  (types and charges of 250 molecules, compared with foyer 1.3.0, in
+  `tests/data/opls_reference_types.json`),
+  `tools/generate_dreiding_fdefn.py`, `tools/generate_compass_fdefn.py`.
 
 ### Changed
 
@@ -134,6 +160,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Nanoparticle` together with an incompatible `strategy=` or with
   `substrate=` raises instead of silently ignoring one of them.
   `UnitLibrary.total_particle_count` counts organic units only.
+
+- **Written partial charges sum exactly to the formal charge** (output
+  change for every SMARTS force field) — each chain's charges are shifted
+  uniformly per chain composition and rounded to 1e-4 e with the
+  largest-remainder method, so every chain and molecule in system.data is
+  exactly neutral (or at its formal charge). Before, a chain carried the
+  rounding error of all its atoms, plus, for OPLS-AA, the excess of type
+  combinations that are not group-neutral. A shift above 0.01 e per
+  monomer is logged as a warning. The `pe_on_quartz_gaff` golden changes
+  in the 4th decimal of its H charges.
+- **DREIDING charges are Gasteiger by default** (output change for
+  DREIDING) — they were all zero; `charge_method="none"` keeps that.
+- **COMPASS charges are written to system.data** (output change for
+  COMPASS) — the bond-increment charges are computed per atom from the
+  increments in `compass_published.lt` during typing. moltemplate wrote
+  them ("Data Charge By Bond") only to system.in.charges, which the
+  generated run scripts do not read, so COMPASS systems ran uncharged.
+- **system.in.charges** — for OPLS-AA/L-OPLS it keeps moltemplate's
+  per-type `set type` lines only when they agree with system.data;
+  otherwise, and for COMPASS, it holds a note. The per-atom charges in
+  system.data are the ones to use.
+- **OPLS-AA typing table regenerated** (output change for OPLS-AA) —
+  `opls_lt_2024.fdefn` (525 rules, first match wins) is written by
+  `tools/generate_opls_fdefn.py`; every rule names the oplsaa.lt type
+  whose description matches the chemistry, with the OPLS/2020 types for
+  hydrocarbons. Added: water (TIP3P), ammonia, amines and ammonium,
+  azines, imidazoles, pyrrole, furan, oxazole, nitro, nitriles,
+  sulfoxides, sulfones, sulfonamides, thiols/sulfides/disulfides,
+  haloalkanes, PVDF/PTFE, silanes, silanols, silyl ethers, carbonates,
+  imides, ureas, anhydrides. Fixed types: carboxylic acid C=O, alcohol
+  alpha H, ester alkoxy C/H and acyl alpha H, phenyl ester ipso C/O,
+  CH3I, PVC CH, DMSO, nitrile alpha C/H, tertiary and N-aryl amides,
+  diaryl ethers. Every reference molecule typed without analog rules
+  (flagged `ANALOG` in the table, e.g. thiophene) is exactly neutral;
+  chemistry with no OPLS-AA type raises `AtomTypingError` (e.g. phosphate
+  esters).
+- **COMPASS typing table regenerated** (output change for COMPASS) —
+  generated by `tools/generate_compass_fdefn.py` following the .frc
+  templates (c4o/c41o/c43o, si4 vs si4c, P(III) excluded); adds nitrate
+  esters, azides, phosphazenes, aromatic imide carbons and gases.
+  Chemistry without bond and angle parameters in `compass_published.lt`
+  is now refused instead of being built with terms missing:
+  PMMA/acrylates, PET/benzoates, N-alkyl amides, acids, water, silanols.
 
 ### Fixed
 
@@ -191,6 +260,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `none` but the `improper_coeff` lines stayed in system.in.settings
   ("Improper_coeff command before improper_style is defined"). They are
   now commented out (same for bonds/angles/dihedrals).
+- **L-OPLS (`force_field="lopls"`) could not build any system** — the
+  parameter subset read `loplsaa.lt` with integer atom types, so every
+  L type (54L, 60LCH3, ...) was dropped and moltemplate stopped even for
+  PE; the L-OPLS typing table was a stale copy of an older OPLS table.
+  L-OPLS is now the OPLS-AA table with L-OPLS rules first (sp3 C/H of
+  all-alkane segments, isolated alkenes, alcohols and diols, alkyl
+  esters), and its parameters are the OPLS-AA subset followed by the used
+  part of `loplsaa.lt`, whose rules take precedence. Charges are the
+  L-OPLS values (the "In Charges" block of `loplsaa.lt` lists the diol O
+  under 227L and the uracil C6 under 381L).
+- **OPLS-AA/L-OPLS dropped torsions with partial wildcards** (output
+  change for OPLS-AA and L-OPLS) — the parameter subset compared each
+  bonded rule's classes exactly, so rules with wildcards such as `C?`
+  never matched: every ether (THF, PEO, ...) lost its HC-CT-OS-C torsion,
+  which moltemplate silently left out. The subset now matches rules the
+  way moltemplate does. Other systems get the same parameters on every
+  term but may define unused coefficient types, which renumbers the used
+  ones; the golden test now compares bonded terms by their coefficients.
+- **`ff_modify_dihedral` had no effect** — the OPLS-AA alkyl-dihedral
+  rewrite looked for atom types 80-82 of an older OPLS file and never
+  matched the bundled oplsaa.lt. It is removed and the argument is
+  ignored. Its default coefficients are the L-OPLS CTL-CTL-CTL-CTL
+  torsion, which `force_field="lopls"` now applies.
+- **COMPASS builds failed in LAMMPS** (output change for COMPASS) — the
+  parameter subset declared every `replace{}` type whose line mentioned a
+  used type (a PE system also declared c41o, c43, c44, h1o, ...), but
+  wrote masses only for the used types, so LAMMPS stopped with "Invalid
+  format in Masses section"; it also dropped wildcard dihedral/improper
+  definitions such as `X~c4~c4~X`. It now declares exactly the used types
+  and keeps every definition whose patterns match them.
+- **DREIDING builds failed in LAMMPS and used united-atom types** (output
+  change for DREIDING) — explicit-H molecules were typed C_33/C_32/C_31/
+  C_R1 (implicit-H masses and LJ), carbonyl C=O got single-bond terms,
+  sulfoxides and sulfones were untypable, the subset writer dropped every
+  angle and H-bond rule with a leading wildcard and created mass-less
+  types ("Invalid format in Masses section"), and the lj/cut/coul/long
+  sub-style was stripped under hybrid/overlay ("Expected hybrid
+  sub-style"). The table is now generated
+  (`tools/generate_dreiding_fdefn.py`) with the explicit-H types of
+  dreiding.lt, `_hd`/`_ha` donors/acceptors and `_b1`/`_b2` bond-order
+  variants; hbond/dreiding/lj terms are written for donors and acceptors,
+  with I <= J (LAMMPS swaps I > J but keeps the donor flag).
+- **dreiding.lt Cl mass was 34.45** (output change for DREIDING with Cl)
+  — now 35.453.
 - **SMARTS typing dropped matches on long chains** (output change for
   chains of roughly 900+ atoms, all SMARTS force fields) — typing went
   through RDKit's feature factory, which stops at 1000 matches per
@@ -202,7 +315,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   limits; on 1130 small molecules the types are identical to before in
   all six SMARTS force fields, and typing a 1605-atom chain takes
   ~0.01 s instead of 20-80 s.
-- **OPLS-AA amide N-alkyl hydrogen typing** — hydrogens on sp3 carbons adjacent to amide, imide, urea, or carbamate nitrogen now use the existing OPLS-AA type 911 instead of falling back to the invalid element placeholder `@atom:h`. This restores polyurethane/urea segment typing without adding force-field parameters.
+- **OPLS-AA amide N-alkyl hydrogen typing** — hydrogens on sp3 carbons adjacent to amide, imide, urea, or carbamate nitrogen fell back to the invalid element placeholder `@atom:h`. They now get OPLS-AA types (HC 60, or 1042 on tertiary amides; see the regenerated OPLS-AA table under Changed), which restores polyurethane/urea segment typing without adding force-field parameters.
 - **CLAYFF sigma** — CLAYFF publishes the well-minimum distance R0;
   the built-in table converted R0 to sigma twice, so CLAYFF Si/O sigmas
   were 2^(1/6) too small (e.g. Si 2.942 instead of 3.302 A, O 2.820

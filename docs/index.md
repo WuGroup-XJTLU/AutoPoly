@@ -36,7 +36,7 @@ polymer = Polymer(
 generate(system, "polyethylene", [polymer], force_field="oplsaa")
 ```
 
-**Output:** ready-to-run LAMMPS files (`system.data`, `system.in.init`, `system.in.settings`, `system.in.charges`) in `my_polymer/polyethylene/`.
+**Output:** ready-to-run LAMMPS files (`system.data`, `system.in.init`, `system.in.settings`) in `my_polymer/polyethylene/`.
 
 ## Where to Go Next
 
