@@ -58,13 +58,12 @@ class ForceFieldManager:
         path_moltemplatesrc (str): Path to Moltemplate source
         force_field (str): Force field type ("oplsaa", "gaff", "gaff2", "lopls",
             "dreiding", "compass", or "openff")
-        ff_modify_dihedral (np.ndarray): Modified dihedral parameters
         path_oplsaaprm (str): Path to OPLS-AA force field parameters
         gaff_analyzer (GAFFAnalyzer): GAFF analyzer instance (for GAFF/GAFF2 force field)
     """
 
     def __init__(self, path_cwd: str, path_master: str, path_moltemplatesrc: str,
-                 force_field: str, ff_modify_dihedral: np.ndarray,
+                 force_field: str, ff_modify_dihedral: Optional[np.ndarray] = None,
                  monomer_files: Optional[List[str]] = None) -> None:
         """
         Initialize the ForceFieldManager.
@@ -74,7 +73,10 @@ class ForceFieldManager:
             path_master (str): Path to external dependencies
             path_moltemplatesrc (str): Path to Moltemplate source
             force_field (str): Force field type ("oplsaa", "gaff", or "lopls")
-            ff_modify_dihedral (np.ndarray): Modified dihedral parameters
+            ff_modify_dihedral: Ignored; kept for backward compatibility.
+                (It fed an OPLS-AA alkyl-dihedral rewrite keyed on atom
+                types 80-82 of an older OPLS file, which never matched the
+                bundled oplsaa.lt.)
             monomer_files (list, optional): Explicit monomer .lt file paths used
                 for parameter subsetting. If None, files are collected from the
                 `model` attribute (legacy behavior).
@@ -83,7 +85,6 @@ class ForceFieldManager:
         self.path_master = path_master
         self.path_moltemplatesrc = path_moltemplatesrc
         self.force_field = force_field
-        self.ff_modify_dihedral = ff_modify_dihedral
         self.monomer_files = monomer_files
 
         # Set force field parameter path based on force_field type
@@ -1808,116 +1809,3 @@ class ForceFieldManager:
                     match_count += 1
                     break
         return match_count >= 2
-
-
-    # Alkyl atom types: CH3 (methyl), CH2 (methylene), CH (methine)
-    ALKYL_ATOM_TYPES = {80, 81, 82}
-
-    def _is_alkyl_dihedral(self, line: str) -> bool:
-        """
-        Check if a line contains an alkyl dihedral specification.
-
-        Args:
-            line: The line to check
-
-        Returns:
-            bool: True if the line specifies a dihedral with all alkyl atoms
-        """
-        if '@dihedral:' not in line:
-            return False
-
-        try:
-            dihedral_spec = line.split("@dihedral:")[1].split()[0]
-            atom_types = [int(x) for x in dihedral_spec.split('-')]
-            return all(atom in self.ALKYL_ATOM_TYPES for atom in atom_types)
-        except (IndexError, ValueError):
-            return False
-
-    def _write_modified_dihedral_line(self, write_f, line: str) -> None:
-        """
-        Write a modified dihedral coefficient line for alkyl chains.
-
-        Args:
-            write_f: File object to write to
-            line: Original line containing dihedral specification
-        """
-        dihedral_spec = line.split("@dihedral:")[1].split()[0]
-        atom_types = [int(x) for x in dihedral_spec.split('-')]
-
-        write_f.write("dihedral_coeff @dihedral:")
-        write_f.write('-'.join(str(x) for x in atom_types))
-        write_f.write(" opls")
-
-        if hasattr(self, 'ff_modify_dihedral'):
-            write_f.write(" " + " ".join(str(x) for x in self.ff_modify_dihedral))
-        write_f.write("\n")
-
-    def FFmodify_alkyl_dihedral_oplsaa(self) -> None:
-        """
-        Modifies alkyl dihedral coefficients in the OPLS-AA force field.
-
-        This method modifies the dihedral coefficients for alkyl chains (CH3-CH2-CH2-CH3
-        and similar) in the generated oplsaa.lt file. The modification uses custom
-        dihedral parameters stored in the ff_modify_dihedral attribute.
-
-        The process:
-        1. Reads the generated oplsaa.lt file
-        2. Identifies dihedral coefficients for alkyl chains (atom types 80, 81, 82)
-        3. Replaces them with modified parameters
-        4. Writes the modified file back
-
-        Alkyl atom types:
-        - 80: CH3 (methyl)
-        - 81: CH2 (methylene)
-        - 82: CH (methine)
-
-        Raises:
-            SystemExit: If oplsaa.lt file cannot be opened or modification fails
-
-        Note:
-            The ff_modify_dihedral attribute should contain 4 dihedral coefficients
-            in the format [K1, K2, K3, K4] in units of kcal/mol.
-        """
-        input_file = Path(self.path_cwd) / "oplsaa.lt"
-        output_file = Path(self.path_cwd) / "oplsaa_tmp.lt"
-
-        if not input_file.exists():
-            raise GenerationError(f"oplsaa.lt file cannot open: {input_file}")
-
-        logger.info("Start modifying alkyl dihedral coefficients")
-
-        try:
-            with open(input_file, 'r') as read_f, open(output_file, 'w') as write_f:
-                for line in read_f:
-                    stripped = line.strip()
-                    words = stripped.split()
-
-                    # Handle write_once block start
-                    if words and words[0] == 'write_once("In':
-                        write_f.write(stripped + "\n")
-                        next_line = next(read_f).strip()
-                        next_words = next_line.split()
-
-                        if next_words and next_words[0] == "dihedral_coeff":
-                            if self._is_alkyl_dihedral(next_line):
-                                self._write_modified_dihedral_line(write_f, next_line)
-                            else:
-                                write_f.write(next_line + "\n")
-                        else:
-                            write_f.write(next_line + "\n")
-                        continue
-
-                    # Handle lines inside dihedral_coeff block
-                    if words and words[0] == "dihedral_coeff":
-                        if self._is_alkyl_dihedral(stripped):
-                            self._write_modified_dihedral_line(write_f, stripped)
-                        else:
-                            write_f.write(stripped + "\n")
-                    else:
-                        write_f.write(stripped + "\n")
-
-            # Replace original file with modified version
-            shutil.move(str(output_file), str(input_file))
-
-        except Exception as e:
-            raise WorkflowError(f"Error modifying alkyl dihedral coefficients: {str(e)}") from e

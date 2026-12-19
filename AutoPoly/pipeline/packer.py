@@ -29,7 +29,6 @@ import subprocess
 from pathlib import Path
 from typing import Optional, Union
 
-import numpy as np
 
 from ..core.system import logger
 from ..core.conf import FORCE_FIELD_REGISTRY
@@ -390,17 +389,9 @@ class BoxPacker:
             path_master=self.path_master,
             path_moltemplatesrc=self.path_moltemplatesrc,
             force_field=force_field,
-            ff_modify_dihedral=np.array(
-                [0.6446926386, -0.2143420172, 0.1782194073, 0.0]
-            ),
             monomer_files=monomer_paths,
         )
         ff_manager.make_force_field_lt()
-
-        # Modify alkyl dihedral coefficients if needed (oplsaa only; LOPLS has
-        # optimized alkyl dihedrals built in, other FFs use their own)
-        if force_field == "oplsaa":
-            ff_manager.FFmodify_alkyl_dihedral_oplsaa()
 
     def _write_init_only_force_field(self, force_field: str) -> None:
         """Host FF .lt with only its write_once("In Init") block."""
