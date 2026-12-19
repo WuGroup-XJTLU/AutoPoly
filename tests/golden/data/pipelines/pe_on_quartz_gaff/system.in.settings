@@ -1,5 +1,5 @@
-    pair_coeff 2 2 lj/charmm/coul/long 0.0157 2.649532787749369 # OPLS
-    pair_coeff 1 1 lj/charmm/coul/long 0.1094 3.3996695084235347 # OPLS
+pair_coeff 2 2 lj/charmm/coul/long 0.0157 2.649532787749369   # OPLS
+pair_coeff 1 1 lj/charmm/coul/long 0.1094 3.3996695084235347   # OPLS
 
 bond_coeff 1 harmonic 300.9 1.5375   # SOURCE1_SOURCE5 88072 0.0058
 bond_coeff 2 harmonic 330.6 1.0969   # SOURCE3_SOURCE5 133628 0.0015
@@ -14,9 +14,9 @@ dihedral_coeff 3 fourier 1 0.16 3 0.0     # Junmei et al, 1999
 dihedral_coeff 4 fourier 3 0.18 3 0.0 0.25 2 180.0 0.2 1 180.0     # Junmei et al, 1999
 
 
-    pair_coeff 3 3 lj/charmm/coul/long 0.015 0.966625
-    pair_coeff 4 4 lj/charmm/coul/long 0.054 3.09142
-    pair_coeff 5 5 lj/charmm/coul/long 0.122 3.09142
-    pair_coeff 6 6 lj/charmm/coul/long 0.093 3.69723
+pair_coeff 3 3 lj/charmm/coul/long 0.015 0.966625
+pair_coeff 4 4 lj/charmm/coul/long 0.054 3.09142
+pair_coeff 5 5 lj/charmm/coul/long 0.122 3.09142
+pair_coeff 6 6 lj/charmm/coul/long 0.093 3.69723
 bond_coeff 3 harmonic 0.0 1.6117
 bond_coeff 4 harmonic 0.0 0.9450

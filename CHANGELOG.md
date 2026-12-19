@@ -393,7 +393,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `rotation_matrix_to_axis_angle` returned a coordinate axis for 180 deg
   rotations, and the MC growth box is sized from the chain's maximum
   reach (realistic chains left the old box). Ring topologies keep their
-  circular placement.
+  circular placement. Both golden film-on-substrate pipelines are
+  re-recorded (RDKit 2024.09.6; the per-stage seeds of #8 had already
+  changed their film coordinates): film coordinates and `run 0` energies
+  change (`pe_on_quartz_gaff`: `edihed` 1.9e25 -> 6.1, `eangle` 1017 ->
+  9.2, `ebond` 141 -> 3.5, `evdwl` 2487 -> -354 kcal/mol), slab
+  coordinates, types and topology do not, and
+  `pe_on_cristobalite_oplsaa_clayff` now stores the corrected CLAYFF
+  sigmas directly. (`pe_on_quartz_gaff` also carries the exact charge
+  neutralization under Changed: 8 H charges +1e-4 e.)
 - **Same `rng_seed`, different structure** (output change for seeded
   runs with atactic or isotactic polymers) — `generate(rng_seed=...)`
   did not reproduce `geometry.json`/`system.data` between runs: MC chain
