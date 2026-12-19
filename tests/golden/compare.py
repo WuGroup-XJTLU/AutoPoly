@@ -15,6 +15,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 DATA_SECTIONS = ("Masses", "Atoms", "Bonds", "Angles", "Dihedrals",
                  "Impropers")
+#: bonded data section -> its coefficient command
+BONDED_COEFFS = {"Bonds": "bond_coeff", "Angles": "angle_coeff",
+                 "Dihedrals": "dihedral_coeff", "Impropers": "improper_coeff"}
 
 
 def _floats(tokens):
@@ -87,8 +90,35 @@ def compare_rows(name: str, rows_a, rows_b, tol: float = 1e-6) -> List[str]:
     return diffs
 
 
+def resolve_bonded(parsed: Dict[str, Any], settings: Path) -> None:
+    """
+    Replace the type ID of every bonded row of a parsed data file by the
+    coefficients of that type (``[id, atoms..., coeffs...]``), and drop the
+    bonded type counts from the header.  Two builds then compare equal when
+    every bond/angle/dihedral/improper has the same parameters, whatever
+    the numbering of the types and however many coefficient types no term
+    uses (they have no physical effect).
+    """
+    coeffs: Dict[Tuple[str, str], list] = {}
+    for cmd, rows in parse_coeffs(settings).items():
+        for r in rows:
+            coeffs[(cmd, _type_id(r[0]))] = list(r[1:])
+    for sec, cmd in BONDED_COEFFS.items():
+        n_atoms = {"Bonds": 2, "Angles": 3}.get(sec, 4)
+        parsed["sections"][sec] = [
+            [r[0]] + r[2:2 + n_atoms]
+            + coeffs.get((cmd, _type_id(r[1])), ["MISSING", r[1]])
+            for r in parsed["sections"].get(sec, [])]
+        parsed["counts"].pop(f"{cmd.split('_')[0]} types", None)
+
+
+def _type_id(token) -> str:
+    return str(int(token)) if isinstance(token, float) else str(token)
+
+
 def compare_data(a: Path, b: Path, tol: float = 1e-6,
-                 coordinates_only_for: Optional[set] = None) -> List[str]:
+                 coordinates_only_for: Optional[set] = None,
+                 settings: Optional[Tuple[Path, Path]] = None) -> List[str]:
     """
     Physical differences between two data files ([] if equivalent).
 
@@ -96,8 +126,14 @@ def compare_data(a: Path, b: Path, tol: float = 1e-6,
     coordinates are compared; the other molecules' Atoms rows are compared
     without coordinates (id, molecule, type, charge) -- e.g. RDKit-embedded
     organic films, whose conformers depend on the RDKit version.
+    settings: optional (settings of a, settings of b); bonded terms are
+    then compared by their coefficients (see resolve_bonded) instead of
+    their type IDs.
     """
     pa, pb = parse_data(a), parse_data(b)
+    if settings is not None:
+        resolve_bonded(pa, settings[0])
+        resolve_bonded(pb, settings[1])
     if coordinates_only_for is not None:
         for p in (pa, pb):
             p["sections"]["Atoms"] = [
@@ -118,7 +154,8 @@ def compare_data(a: Path, b: Path, tol: float = 1e-6,
 
 
 def compare_coeffs(a: Path, b: Path, tol: float = 1e-6,
-                   scale: Optional[Dict[Tuple[str, str], float]] = None
+                   scale: Optional[Dict[Tuple[str, str], float]] = None,
+                   commands: Optional[Tuple[str, ...]] = None
                    ) -> List[str]:
     """
     Differences between the coefficient lines of two settings files.
@@ -126,8 +163,14 @@ def compare_coeffs(a: Path, b: Path, tol: float = 1e-6,
     scale: optional {(command, first-type-token): factor} applied to the
     last numeric column of the *expected* file ``a`` before comparing
     (documented intentional parameter changes, e.g. a sigma fix).
+    commands: optional subset of coefficient commands to compare (e.g.
+    only ``pair_coeff`` when the bonded ones are checked per term by
+    compare_data(..., settings=...)).
     """
     ca, cb = parse_coeffs(a), parse_coeffs(b)
+    if commands is not None:
+        ca = {k: v for k, v in ca.items() if k in commands}
+        cb = {k: v for k, v in cb.items() if k in commands}
     diffs = []
     if set(ca) != set(cb):
         diffs.append(f"coeff commands {sorted(ca)} != {sorted(cb)}")

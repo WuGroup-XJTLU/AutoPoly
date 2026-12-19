@@ -27,7 +27,9 @@ Dependencies:
 Created on 2026-01-06
 @author: zwu
 """
+import fnmatch
 import os
+import re
 from pathlib import Path
 import subprocess
 import shutil
@@ -1015,99 +1017,30 @@ class ForceFieldManager:
                 f.write("  } # End of pair_coeffs\n\n")
                 logger.info(f"  Pair coeffs: {pair_count} (from {len(sections['pair_coeffs'])})")
 
-                # Write filtered Bond Coeffs
-                f.write("  write_once(\"In Settings\") {\n")
-                bond_coeff_count = 0
-                kept_bonds: Set[str] = set()
-                for line in sections['bond_coeffs']:
-                    if self._oplsaa_bond_coeff_matches(line, bond_classes):
-                        # Extract bond name for later filtering of bond defs
-                        if '@bond:' in line:
-                            bond_name = line.split('@bond:')[1].split()[0]
-                            kept_bonds.add(bond_name)
+                # Bonded terms: keep the "By Type" rules that can match the
+                # used classes, and the coefficients of exactly those rules.
+                classes = {"bond": bond_classes, "angle": angle_classes,
+                           "dihedral": dihedral_classes, "improper": improper_classes}
+                improper_header = sections.get(
+                    'improper_header', 'Data Impropers By Type (cenIsortJKL.py)')
+                for kind in ("bond", "angle", "dihedral", "improper"):
+                    defs = [line for line in sections[f'{kind}_defs']
+                            if self._oplsaa_def_matches(line, kind, classes[kind])]
+                    names = {self._oplsaa_term_name(line, kind) for line in defs}
+                    coeffs = [line for line in sections[f'{kind}_coeffs']
+                              if self._oplsaa_term_name(line, kind) in names]
+                    f.write("  write_once(\"In Settings\") {\n")
+                    for line in coeffs:
                         f.write(f"    {line}\n")
-                        bond_coeff_count += 1
-                f.write("  } # End of bond_coeffs\n\n")
-                logger.info(f"  Bond coeffs: {bond_coeff_count} (from {len(sections['bond_coeffs'])})")
-
-                # Write filtered Bond defs
-                f.write("  write_once(\"Data Bonds By Type\") {\n")
-                bond_def_count = 0
-                for line in sections['bond_defs']:
-                    if self._oplsaa_bond_def_matches(line, bond_classes):
+                    f.write(f"  }} # End of {kind}_coeffs\n\n")
+                    header = (improper_header if kind == "improper"
+                              else f"Data {kind.capitalize()}s By Type")
+                    f.write(f"  write_once(\"{header}\") {{\n")
+                    for line in defs:
                         f.write(f"    {line}\n")
-                        bond_def_count += 1
-                f.write("  } # End of bond defs\n\n")
-                logger.info(f"  Bond defs: {bond_def_count} (from {len(sections['bond_defs'])})")
-
-                # Write filtered Angle Coeffs
-                f.write("  write_once(\"In Settings\") {\n")
-                angle_coeff_count = 0
-                kept_angles: Set[str] = set()
-                for line in sections['angle_coeffs']:
-                    if self._oplsaa_angle_coeff_matches(line, angle_classes):
-                        if '@angle:' in line:
-                            angle_name = line.split('@angle:')[1].split()[0]
-                            kept_angles.add(angle_name)
-                        f.write(f"    {line}\n")
-                        angle_coeff_count += 1
-                f.write("  } # End of angle_coeffs\n\n")
-                logger.info(f"  Angle coeffs: {angle_coeff_count} (from {len(sections['angle_coeffs'])})")
-
-                # Write filtered Angle defs
-                f.write("  write_once(\"Data Angles By Type\") {\n")
-                angle_def_count = 0
-                for line in sections['angle_defs']:
-                    if self._oplsaa_angle_def_matches(line, angle_classes):
-                        f.write(f"    {line}\n")
-                        angle_def_count += 1
-                f.write("  } # End of angle defs\n\n")
-                logger.info(f"  Angle defs: {angle_def_count} (from {len(sections['angle_defs'])})")
-
-                # Write filtered Dihedral Coeffs
-                f.write("  write_once(\"In Settings\") {\n")
-                dihedral_coeff_count = 0
-                kept_dihedrals: Set[str] = set()
-                for line in sections['dihedral_coeffs']:
-                    if self._oplsaa_dihedral_coeff_matches(line, dihedral_classes):
-                        if '@dihedral:' in line:
-                            dihedral_name = line.split('@dihedral:')[1].split()[0]
-                            kept_dihedrals.add(dihedral_name)
-                        f.write(f"    {line}\n")
-                        dihedral_coeff_count += 1
-                f.write("  } # End of dihedral_coeffs\n\n")
-                logger.info(f"  Dihedral coeffs: {dihedral_coeff_count} (from {len(sections['dihedral_coeffs'])})")
-
-                # Write filtered Dihedral defs
-                f.write("  write_once(\"Data Dihedrals By Type\") {\n")
-                dihedral_def_count = 0
-                for line in sections['dihedral_defs']:
-                    if self._oplsaa_dihedral_def_matches(line, dihedral_classes):
-                        f.write(f"    {line}\n")
-                        dihedral_def_count += 1
-                f.write("  } # End of dihedral defs\n\n")
-                logger.info(f"  Dihedral defs: {dihedral_def_count} (from {len(sections['dihedral_defs'])})")
-
-                # Write filtered Improper Coeffs
-                f.write("  write_once(\"In Settings\") {\n")
-                improper_coeff_count = 0
-                for line in sections['improper_coeffs']:
-                    if self._oplsaa_improper_coeff_matches(line, improper_classes):
-                        f.write(f"    {line}\n")
-                        improper_coeff_count += 1
-                f.write("  } # End of improper_coeffs\n\n")
-                logger.info(f"  Improper coeffs: {improper_coeff_count} (from {len(sections['improper_coeffs'])})")
-
-                # Write filtered Improper defs
-                improper_header = sections.get('improper_header', 'Data Impropers By Type (cenIsortJKL.py)')
-                f.write(f"  write_once(\"{improper_header}\") {{\n")
-                improper_def_count = 0
-                for line in sections['improper_defs']:
-                    if self._oplsaa_improper_def_matches(line, improper_classes):
-                        f.write(f"    {line}\n")
-                        improper_def_count += 1
-                f.write("  } # End of improper defs\n\n")
-                logger.info(f"  Improper defs: {improper_def_count} (from {len(sections['improper_defs'])})")
+                    f.write(f"  }} # End of {kind} defs\n\n")
+                    logger.info(f"  {kind.capitalize()}s: {len(coeffs)} coeffs, "
+                                f"{len(defs)} defs (from {len(sections[f'{kind}_defs'])})")
 
                 if self.force_field == "lopls":
                     f.write("}  # OPLSAA (with LOPLS extensions)\n")
@@ -1366,151 +1299,33 @@ class ForceFieldManager:
                 pass
         return False
 
-    def _oplsaa_bond_coeff_matches(self, line: str, bond_classes: Set[str]) -> bool:
-        """Check if a bond_coeff line references used bond classes.
+    _OPLSAA_FIELD = {"bond": "b", "angle": "a", "dihedral": "d", "improper": "i"}
 
-        Format: bond_coeff @bond:CT_HC 340.00 1.090
+    def _oplsaa_def_matches(self, line: str, kind: str, classes: Set[str]) -> bool:
         """
-        if '@bond:' in line:
-            bond_name = line.split('@bond:')[1].split()[0]
-            # Bond name format: CLASS1_CLASS2
-            parts = bond_name.split('_')
-            if len(parts) >= 2:
-                # Check if both classes are in our set
-                return parts[0] in bond_classes and parts[1] in bond_classes
-        return False
+        Whether a "Data <kind>s By Type" rule can match atoms of the used classes.
 
-    def _oplsaa_bond_def_matches(self, line: str, bond_classes: Set[str]) -> bool:
-        """Check if a bond definition line references used bond classes.
-
-        Format: @bond:CT_HC @atom:*_bCT*_a*_d*_i* @atom:*_bHC*_a*_d*_i*
+        Each @atom pattern of the rule (e.g. ``*_b*_a*_dC?*_i*``) carries a
+        glob for the class field of its kind ("C?*": a C class such as CT or
+        CA; "??*": any); moltemplate matches these globs against the full
+        type names, so the same glob semantics are used here.  (An exact
+        comparison used to drop every rule with a partial wildcard, e.g. the
+        HC-CT-OS-C torsion of all ethers.)
         """
-        parts = line.split('@atom:')
-        if len(parts) >= 3:
-            # Extract bond classes from atom patterns
-            for part in parts[1:3]:
-                # Find the _b<CLASS>* pattern
-                if '_b' in part:
-                    idx = part.find('_b')
-                    end_idx = part.find('*', idx)
-                    if end_idx == -1:
-                        end_idx = part.find('_', idx + 2)
-                    if end_idx == -1:
-                        end_idx = len(part)
-                    bond_class = part[idx+2:end_idx]
-                    if bond_class not in bond_classes:
-                        return False
-            return True
-        return False
+        letter = self._OPLSAA_FIELD[kind]
+        globs = [
+            (re.search(rf"_{letter}([^_\s]*)", part) or [None, "*"])[1]
+            for part in line.split("@atom:")[1:]
+        ]
+        return bool(globs) and all(
+            any(fnmatch.fnmatchcase(c, g) for c in classes) for g in globs
+        )
 
-    def _oplsaa_angle_coeff_matches(self, line: str, angle_classes: Set[str]) -> bool:
-        """Check if an angle_coeff line references used angle classes.
-
-        Format: angle_coeff @angle:CT_CT_CT 58.35 112.70
-        """
-        if '@angle:' in line:
-            angle_name = line.split('@angle:')[1].split()[0]
-            # Angle name format: CLASS1_CLASS2_CLASS3
-            parts = angle_name.split('_')
-            if len(parts) >= 3:
-                return all(p in angle_classes for p in parts[:3])
-        return False
-
-    def _oplsaa_angle_def_matches(self, line: str, angle_classes: Set[str]) -> bool:
-        """Check if an angle definition line references used angle classes.
-
-        Format: @angle:CT_CT_CT @atom:*_b*_aCT*_d*_i* @atom:*_b*_aCT*_d*_i* @atom:*_b*_aCT*_d*_i*
-        """
-        parts = line.split('@atom:')
-        if len(parts) >= 4:
-            # Extract angle classes from atom patterns
-            for part in parts[1:4]:
-                # Find the _a<CLASS>* pattern
-                if '_a' in part:
-                    idx = part.find('_a')
-                    end_idx = part.find('*', idx)
-                    if end_idx == -1:
-                        end_idx = part.find('_', idx + 2)
-                    if end_idx == -1:
-                        end_idx = len(part)
-                    angle_class = part[idx+2:end_idx]
-                    if angle_class not in angle_classes:
-                        return False
-            return True
-        return False
-
-    def _oplsaa_dihedral_coeff_matches(self, line: str, dihedral_classes: Set[str]) -> bool:
-        """Check if a dihedral_coeff line references used dihedral classes.
-
-        Format: dihedral_coeff @dihedral:CT_CT_CT_CT opls 0.650 -0.250 0.670 0.0
-        Also handles wildcards like €€ which match any class.
-        """
-        if '@dihedral:' in line:
-            dihedral_name = line.split('@dihedral:')[1].split()[0]
-            # Dihedral name format: CLASS1_CLASS2_CLASS3_CLASS4
-            parts = dihedral_name.split('_')
-            if len(parts) >= 4:
-                # Check each part - €€ or ?? are wildcards
-                for p in parts[:4]:
-                    if p not in ('€€', '??', '') and p not in dihedral_classes:
-                        return False
-                return True
-        return False
-
-    def _oplsaa_dihedral_def_matches(self, line: str, dihedral_classes: Set[str]) -> bool:
-        """Check if a dihedral definition line references used dihedral classes.
-
-        Format: @dihedral:€€_CT_CT_€€ @atom:*_b*_a*_d??*_i* @atom:*_b*_a*_dCT*_i* ...
-        Wildcards ?? match any class.
-        """
-        parts = line.split('@atom:')
-        if len(parts) >= 5:
-            # Check each atom pattern for dihedral class
-            for part in parts[1:5]:
-                # Find the _d<CLASS>* pattern
-                if '_d' in part:
-                    idx = part.find('_d')
-                    end_idx = part.find('*', idx)
-                    if end_idx == -1:
-                        end_idx = part.find('_', idx + 2)
-                    if end_idx == -1:
-                        end_idx = len(part)
-                    dihedral_class = part[idx+2:end_idx]
-                    # ?? is a wildcard
-                    if dihedral_class not in ('??', '') and dihedral_class not in dihedral_classes:
-                        return False
-            return True
-        return False
-
-    def _oplsaa_improper_coeff_matches(self, line: str, improper_classes: Set[str]) -> bool:
-        """Check if an improper_coeff line references used improper classes."""
-        if '@improper:' in line:
-            improper_name = line.split('@improper:')[1].split()[0]
-            parts = improper_name.split('_')
-            if len(parts) >= 4:
-                for p in parts[:4]:
-                    if p not in ('€€', '??', '*', '') and p not in improper_classes:
-                        return False
-                return True
-        return False
-
-    def _oplsaa_improper_def_matches(self, line: str, improper_classes: Set[str]) -> bool:
-        """Check if an improper definition line references used improper classes."""
-        parts = line.split('@atom:')
-        if len(parts) >= 5:
-            for part in parts[1:5]:
-                if '_i' in part:
-                    idx = part.find('_i')
-                    end_idx = part.find('*', idx)
-                    if end_idx == -1:
-                        end_idx = part.find('_', idx + 2)
-                    if end_idx == -1:
-                        end_idx = len(part)
-                    improper_class = part[idx+2:end_idx]
-                    if improper_class not in ('??', '*', '') and improper_class not in improper_classes:
-                        return False
-            return True
-        return False
+    @staticmethod
+    def _oplsaa_term_name(line: str, kind: str) -> Optional[str]:
+        """The @bond:/@angle:/... name of a coeff or "By Type" line."""
+        tag = f"@{kind}:"
+        return line.split(tag, 1)[1].split()[0] if tag in line else None
 
     def _build_compass_bond_graph(self, filepath: str) -> Dict[str, Tuple[str, List[str]]]:
         """Build a bond connectivity graph from a COMPASS monomer .lt file."""

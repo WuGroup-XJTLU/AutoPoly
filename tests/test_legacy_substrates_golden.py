@@ -117,6 +117,40 @@ def _assert_lt_equal_with_sigma_scale(expected, actual, scale):
             assert e == a
 
 
+def test_resolved_bonded_comparison_is_strict(tmp_path):
+    """Renumbered bonded types compare equal; changed coefficients do not."""
+    gold = DATA / "pipelines" / "pe_on_cristobalite_oplsaa_clayff"
+    data, settings = gold / "system.data", gold / "system.in.settings"
+
+    # swap dihedral types 1 and 2 in both files: same physics
+    swap = {"1": "2", "2": "1"}
+    lines, section = [], None
+    for line in data.read_text().splitlines():
+        parts = line.split("#", 1)[0].split()
+        if len(parts) == 1:
+            section = parts[0]
+        elif section == "Dihedrals" and len(parts) >= 6:
+            parts[1] = swap.get(parts[1], parts[1])
+            line = " ".join(parts)
+        lines.append(line)
+    (tmp_path / "system.data").write_text("\n".join(lines) + "\n")
+    renumbered = re.sub(r"^dihedral_coeff ([12]) ",
+                        lambda m: f"dihedral_coeff {swap[m[1]]} ",
+                        settings.read_text(), flags=re.M)
+    (tmp_path / "renumbered.settings").write_text(renumbered)
+    assert compare_data(data, tmp_path / "system.data",
+                        settings=(settings, tmp_path / "renumbered.settings")) == []
+    # ...but compared by type ID they differ
+    assert compare_data(data, tmp_path / "system.data")
+
+    # one changed torsion coefficient is caught
+    changed = settings.read_text().replace(
+        "dihedral_coeff 2 0.850 ", "dihedral_coeff 2 0.851 ")
+    (tmp_path / "changed.settings").write_text(changed)
+    diffs = compare_data(data, data, settings=(settings, tmp_path / "changed.settings"))
+    assert diffs and all(d.startswith("Dihedrals") for d in diffs)
+
+
 def test_slab_structure_is_ff_agnostic_and_round_trips():
     """The SurfaceSlab carries its AtomicStructure + ParameterAssignment."""
     from AutoPoly.materials import AtomicStructure
@@ -158,16 +192,23 @@ def test_pipeline_matches_golden(name, tmp_path):
         for m in m.split()}
     assert slab_mols, "golden in.run defines no slab molecule group"
 
+    # Bonded terms are compared by their coefficients, not their type IDs:
+    # the OPLS-AA subset now keeps the wildcard "By Type" rules it used to
+    # drop (CHANGELOG "Fixed"), which defines coefficient types no term of
+    # this system uses and renumbers the used ones.
     diffs = compare_data(gold / "system.data", project / "system.data",
                          tol=1e-6,
-                         coordinates_only_for=None if same_rdkit else slab_mols)
+                         coordinates_only_for=None if same_rdkit else slab_mols,
+                         settings=(gold / "system.in.settings",
+                                   project / "system.in.settings"))
     assert not diffs, "\n".join(diffs)
     # scaled golden values carry the 6-significant-digit rounding of the
     # recorded file, hence the looser tolerance for those cases
     diffs = compare_coeffs(gold / "system.in.settings",
                            project / "system.in.settings",
                            tol=2e-5 if change.get("settings_scale") else 1e-6,
-                           scale=change.get("settings_scale"))
+                           scale=change.get("settings_scale"),
+                           commands=("pair_coeff",))
     assert not diffs, "\n".join(diffs)
     for fname in ("system.in.init", "in.run"):
         assert normalized_text(gold / fname) == \
