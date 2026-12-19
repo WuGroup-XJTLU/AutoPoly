@@ -25,8 +25,7 @@ generate(
     monomer_density=0.085,                # target density (monomers / Å³)
     geometry_config=GeometryConfig(
         use_mc_chain_growth=True,         # SAW chain growth (default)
-        mc_bond_angle_min=50.0,           # min deflection angle (degrees)
-        mc_bond_angle_max=90.0,           # max deflection angle (degrees)
+        mc_max_attempts=1000,             # torsion trials per monomer
     ),
 )
 ```
@@ -34,9 +33,11 @@ generate(
 ## How SAW chain growth works
 
 1. Each chain starts from a random seed monomer.
-2. Every next monomer is attached at a random orientation within the allowed **deflection angle** window (`mc_bond_angle_min` … `mc_bond_angle_max`). Deflection = 180° − bond angle, so a tetrahedral carbon corresponds to ≈ 70.5°.
-3. A cell-linked-list **collision detector** rejects placements that overlap existing atoms — both other chains and, with `mc_intrachain_exclude_neighbors` (default 2), the growing chain itself beyond its bonded neighbors.
-4. If no valid position is found within `mc_max_attempts`, growth backtracks and retries.
+2. Every next monomer is joined across a **junction bond** of covalent length that points along the previous monomer's open valence (the direction of the bond cut at its `[*]`, recorded when the fragment is embedded with methyl caps, `open_valence` in `geometry.json`). The junction angles therefore come from the embedded monomer geometry (≈ tetrahedral for sp3 backbones); only the **junction torsion** is sampled, uniformly.
+3. Each trial is rejected if it leaves the growth box, if monomer spheres collide (with `mc_intrachain_exclude_neighbors`, default 2, bonded neighbors excluded) or if any atom comes closer than 0.65 × the sum of the van der Waals radii to an atom of the chain (pairs within two bonds across the junction excepted).
+4. A monomer with no acceptable torsion makes growth backtrack 1-3 monomers; after repeated failures the chain is retried, and after 5 failed chains it falls back to deterministic placement.
+
+Within a monomer the backbone torsions are anti; for vinyl-type monomers (two backbone atoms) one is set to 150° so that consecutive junction bonds are not parallel and the chain can coil. `mc_bond_angle_min/max` (a deflection range, not a bond angle) only apply to geometry without open-valence data.
 
 Set `use_mc_chain_growth=False` in the `GeometryConfig` to place whole chains rigidly instead of growing them.
 
@@ -59,8 +60,9 @@ seed, each stage keeps its previous behavior (unseeded global streams, with
 conformer embedding defaulting to seed 42).
 
 `strategy="grid"` has no random component and is unaffected by `rng_seed`.
-Polymer tacticity (`atactic`/`isotactic`, Python `random`) is not controlled
-by this master seed yet.
+Atactic choices and the isotactic chirality are re-drawn from the master seed
+on copies of the `Polymer` models (the objects you pass keep the choices they
+drew with Python's `random` at construction).
 
 ```python
 generate(system, "polymer_mc", [polymer], rng_seed=2026)
@@ -71,7 +73,7 @@ generate(system, "polymer_mc", [polymer], rng_seed=2026)
 | Symptom | Knob |
 |---|---|
 | Placement fails / "max attempts exceeded" | Lower `monomer_density` (looser box), raise `mc_max_attempts` |
-| Chains too extended or too knotted | Adjust `mc_bond_angle_min/max` in `GeometryConfig` toward your chemistry's real bond angles |
+| Chain growth falls back to deterministic placement | Raise `mc_max_attempts` (torsion trials per monomer, capped at 200 per visit) or check for very bulky side groups |
 | False-positive collisions along a chain | Raise `mc_intrachain_exclude_neighbors` in `GeometryConfig` (2 is recommended) |
 | Want reproducible grid layout | `strategy="grid"` |
 
