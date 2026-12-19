@@ -579,12 +579,15 @@ class ForceFieldManager:
 
     def make_compass_subset(self) -> None:
         """
-        Creates a subset of COMPASS parameters based on the monomer topology.
+        Creates a subset of COMPASS parameters for the atom types of the monomers.
 
         COMPASS (class2 force field) uses atom types like c4, o2e, h1 with complex
-        cross-terms. This method filters parameters by actual topology.
+        cross-terms.  The subset declares (replace{}, Data Masses) exactly the
+        atom types used by the monomer .lt files and keeps the pair and bonded
+        definitions that can apply to them.
 
-        Falls back to full compass_published.lt if errors occur or model is not set.
+        Raises:
+            WorkflowError: if a monomer uses a type the file does not define.
         """
         compass_src = Path(self.path_oplsaaprm)
         compass_dst = Path(self.path_cwd) / "compass_published.lt"
@@ -612,54 +615,34 @@ class ForceFieldManager:
             if not atom_types:
                 raise GenerationError("  No atom types found in monomer files. Cannot create force field subset.")
 
-            # Step 2: Build bond graph for topology filtering
-            bond_pairs: Set[str] = set()  # Store as "type1~type2" for comparison
-            for filepath in monomer_files:
-                try:
-                    graph = self._build_compass_bond_graph(filepath)
-                    for atom_id, (atom_type, neighbors) in graph.items():
-                        for neighbor_id in neighbors:
-                            neighbor_type = graph[neighbor_id][0]
-                            # Create normalized bond pair key
-                            if atom_type <= neighbor_type:
-                                bond_pairs.add(f"{atom_type}~{neighbor_type}")
-                            else:
-                                bond_pairs.add(f"{neighbor_type}~{atom_type}")
-                except Exception as e:
-                    logger.warning(f"  Could not build graph from {filepath}: {e}")
-
-            logger.info(f"  Found {len(bond_pairs)} unique bond pairs")
-
-            # Step 3: Parse and filter compass_published.lt
-            # COMPASS uses complex extended atom type format with ~p, ~b, ~a, ~d, ~i fields
-            # We need to match based on the 'p' (pair) field primarily
+            # Step 2: Parse compass_published.lt and expand the used types
+            # to their full names (c41o -> c41o~pc41o~bc4~ac4~dc4~ic4), which
+            # the "By Type" sections and pair_coeff lines match with
+            # wildcard patterns.
             sections = self._parse_compass_lt_sections(str(compass_src))
+            full_names = self._compass_full_names(sections['replace_block'])
+            unknown = sorted(atom_types - set(full_names))
+            if unknown:
+                raise GenerationError(
+                    f"  Atom types {unknown} are not defined in {compass_src.name}"
+                )
+            used_full_names = sorted(full_names[t] for t in atom_types)
+            logger.info(f"  Atom types: {sorted(atom_types)}")
 
-            # Extract the core pair types used (the ~p field)
-            core_pair_types = self._extract_compass_core_types(atom_types)
-            logger.info(f"  Core pair types: {sorted(core_pair_types)}")
+            def keep(line: str) -> bool:
+                return self._compass_patterns_match(line, used_full_names)
 
-            # Extract class mappings from replace{} block
-            class_mappings = self._extract_compass_class_mappings(sections['replace_block'], core_pair_types)
-            logger.info(f"  Class mappings: {class_mappings}")
-
-            # Get the actual class sets for filtering
-            bond_classes = self._get_compass_bond_classes(core_pair_types, class_mappings)
-            angle_classes = self._get_compass_angle_classes(core_pair_types, class_mappings)
-            dihedral_classes = self._get_compass_dihedral_classes(core_pair_types, class_mappings)
-            improper_classes = self._get_compass_improper_classes(core_pair_types, class_mappings)
-
-            logger.info(f"  Bond classes: {sorted(bond_classes)}")
-            logger.info(f"  Angle classes: {sorted(angle_classes)}")
-            logger.info(f"  Dihedral classes: {sorted(dihedral_classes)}")
-            logger.info(f"  Improper classes: {sorted(improper_classes)}")
-
-            # Step 3: Write filtered output
+            # Step 3: Write filtered output.  Only the used types may appear
+            # in the replace{} block and in Data Masses: moltemplate numbers
+            # every atom type named in a replace{} entry, and LAMMPS rejects
+            # a data file whose Masses section lacks some of them.  Pair and
+            # bonded definitions are kept when each of their @atom patterns
+            # matches a used type (wildcard "X" positions included).
             with open(compass_dst, 'w') as f:
                 # Header
                 f.write("# COMPASS Force Field Subset\n")
                 f.write(f"# Generated by AutoPoly from {compass_src.name}\n")
-                f.write(f"# Total core atom types: {len(core_pair_types)}\n\n")
+                f.write(f"# Atom types: {len(atom_types)}\n\n")
 
                 # Write replace{} block (always include - needed for type expansion)
                 if sections['replace_block']:
@@ -667,8 +650,7 @@ class ForceFieldManager:
                     f.write("  # Atom type expansion rules\n")
                     f.write("  replace{\n")
                     for line in sections['replace_block']:
-                        # Only include replace rules for used core types
-                        if self._compass_replace_matches(line, core_pair_types):
+                        if self._compass_simple_name(line) in atom_types:
                             f.write(f"    {line}\n")
                     f.write("  }\n\n")
                 else:
@@ -684,10 +666,9 @@ class ForceFieldManager:
                 f.write("  write_once(\"Data Masses\") {\n")
                 masses_count = 0
                 for line in sections['masses']:
-                    if '@atom:' in line:
-                        if self._compass_type_matches(line, core_pair_types):
-                            f.write(f"    {line}\n")
-                            masses_count += 1
+                    if self._compass_simple_name(line) in atom_types:
+                        f.write(f"    {line}\n")
+                        masses_count += 1
                 f.write("  } # End of masses\n\n")
                 logger.info(f"  Masses: {masses_count} (from {len(sections['masses'])})")
 
@@ -696,7 +677,7 @@ class ForceFieldManager:
                 pair_count = 0
                 for line in sections['pair_coeffs']:
                     if 'pair_coeff' in line:
-                        if self._compass_type_matches(line, core_pair_types):
+                        if keep(line):
                             f.write(f"    {line}\n")
                             pair_count += 1
                 f.write("  } # End of pair_coeffs\n\n")
@@ -714,7 +695,7 @@ class ForceFieldManager:
                 kept_bonds: Set[str] = set()
                 for line in sections['bond_defs']:
                     if '@bond:' in line:
-                        if self._compass_bond_matches_v2(line, bond_classes):
+                        if keep(line):
                             bond_name = line.split('@bond:')[1].split()[0]
                             kept_bonds.add(bond_name)
                             f.write(f"    {line}\n")
@@ -736,7 +717,7 @@ class ForceFieldManager:
                 kept_angles: Set[str] = set()
                 for line in sections['angle_defs']:
                     if '@angle:' in line:
-                        if self._compass_angle_matches_v2(line, angle_classes):
+                        if keep(line):
                             angle_name = line.split('@angle:')[1].split()[0]
                             kept_angles.add(angle_name)
                             f.write(f"    {line}\n")
@@ -758,7 +739,7 @@ class ForceFieldManager:
                 kept_dihedrals: Set[str] = set()
                 for line in sections['dihedral_defs']:
                     if '@dihedral:' in line:
-                        if self._compass_dihedral_matches_v2(line, dihedral_classes):
+                        if keep(line):
                             dihedral_name = line.split('@dihedral:')[1].split()[0]
                             kept_dihedrals.add(dihedral_name)
                             f.write(f"    {line}\n")
@@ -780,7 +761,7 @@ class ForceFieldManager:
                 kept_impropers: Set[str] = set()
                 for line in sections['improper_defs']:
                     if '@improper:' in line:
-                        if self._compass_improper_matches_v2(line, improper_classes):
+                        if keep(line):
                             improper_name = line.split('@improper:')[1].split()[0]
                             kept_impropers.add(improper_name)
                             f.write(f"    {line}\n")
@@ -1343,10 +1324,6 @@ class ForceFieldManager:
         tag = f"@{kind}:"
         return line.split(tag, 1)[1].split()[0] if tag in line else None
 
-    def _build_compass_bond_graph(self, filepath: str) -> Dict[str, Tuple[str, List[str]]]:
-        """Build a bond connectivity graph from a COMPASS monomer .lt file."""
-        return parse_bond_graph(filepath)
-
     def _parse_compass_lt_sections(self, compass_file: str) -> Dict[str, List[str]]:
         """Parse compass_published.lt file into sections."""
         sections = {
@@ -1448,179 +1425,38 @@ class ForceFieldManager:
 
         return sections
 
-    def _extract_compass_core_types(self, full_types: Set[str]) -> Set[str]:
-        """Extract core pair types from full COMPASS atom types.
+    @staticmethod
+    def _compass_simple_name(line: str) -> Optional[str]:
+        """First @atom name on a replace{} or Data Masses line ("c4")."""
+        match = re.search(r'@atom:(\S+)', line)
+        return match.group(1) if match else None
 
-        COMPASS types are like *~pc4~b*~a*~d*~i* where 'pc4' is the core pair type.
+    @staticmethod
+    def _compass_full_names(replace_block: List[str]) -> Dict[str, str]:
+        """Map simple COMPASS type names to the full names of replace{}.
 
-        Args:
-            full_types: Set of full COMPASS atom type strings
-
-        Returns:
-            Set of core pair types (e.g., {'c4', 'o2e', 'h1'})
+        "@atom:c41o @atom:c41o~pc41o~bc4~ac4~dc4~ic4" maps c41o to
+        c41o~pc41o~bc4~ac4~dc4~ic4 (pair, bond, angle, dihedral and
+        improper classes).
         """
-        core_types = set()
-        for full_type in full_types:
-            # Parse ~p<type>~ pattern
-            if '~p' in full_type:
-                parts = full_type.split('~')
-                for part in parts:
-                    if part.startswith('p') and len(part) > 1:
-                        core_types.add(part[1:])  # Remove 'p' prefix
-            else:
-                # Simple type without ~ notation
-                core_types.add(full_type)
-        return core_types
-
-    def _extract_compass_class_mappings(self, replace_block: List[str], core_types: Set[str]) -> Dict[str, Dict[str, str]]:
-        """Extract class mappings from COMPASS replace{} block.
-
-        COMPASS replace{} content (after 'replace{' and '}' stripped):
-        @atom:h1o @atom:h1o~ph1o~bh1~ah1~dh1~ih1
-
-        This means h1o has: pair=h1o, bond=h1, angle=h1, dihedral=h1, improper=h1
-
-        Args:
-            replace_block: List of replace{} content (e.g., "@atom:h1o @atom:h1o~ph1o~...")
-            core_types: Set of core types used (e.g., {'c4', 'h1o'})
-
-        Returns:
-            Dict mapping simple type -> {pair, bond, angle, dihedral, improper}
-        """
-        mappings = {}
+        full_names = {}
         for line in replace_block:
-            # Parse: @atom:h1o @atom:h1o~ph1o~bh1~ah1~dh1~ih1
-            parts = line.split('@atom:')
-            if len(parts) >= 3:
-                simple_type = parts[1].split()[0].strip()
-                if simple_type in core_types:
-                    extended = parts[2].strip()
-                    # Remove trailing } if present
-                    extended = extended.rstrip('}').strip()
-                    # Parse ~p..~b..~a..~d..~i.. format
-                    class_map = {}
-                    ext_parts = extended.split('~')
-                    for p in ext_parts:
-                        if p.startswith('p') and len(p) > 1:
-                            class_map['pair'] = p[1:]
-                        elif p.startswith('b') and len(p) > 1:
-                            class_map['bond'] = p[1:]
-                        elif p.startswith('a') and len(p) > 1:
-                            class_map['angle'] = p[1:]
-                        elif p.startswith('d') and len(p) > 1:
-                            class_map['dihedral'] = p[1:]
-                        elif p.startswith('i') and len(p) > 1:
-                            class_map['improper'] = p[1:]
-                    if class_map:
-                        mappings[simple_type] = class_map
-        return mappings
+            names = re.findall(r'@atom:(\S+)', line)
+            if len(names) == 2:
+                full_names[names[0]] = names[1]
+        return full_names
 
-    def _get_compass_bond_classes(self, core_types: Set[str], class_mappings: Dict) -> Set[str]:
-        """Get bond classes for all used core types."""
-        bond_classes = set()
-        for core in core_types:
-            if core in class_mappings and 'bond' in class_mappings[core]:
-                bond_classes.add(class_mappings[core]['bond'])
-            else:
-                # Default: bond class = core type
-                bond_classes.add(core)
-        return bond_classes
+    @staticmethod
+    def _compass_patterns_match(line: str, used_full_names: List[str]) -> bool:
+        """True if every @atom pattern on the line matches a used type.
 
-    def _get_compass_angle_classes(self, core_types: Set[str], class_mappings: Dict) -> Set[str]:
-        """Get angle classes for all used core types."""
-        angle_classes = set()
-        for core in core_types:
-            if core in class_mappings and 'angle' in class_mappings[core]:
-                angle_classes.add(class_mappings[core]['angle'])
-            else:
-                angle_classes.add(core)
-        return angle_classes
-
-    def _get_compass_dihedral_classes(self, core_types: Set[str], class_mappings: Dict) -> Set[str]:
-        """Get dihedral classes for all used core types."""
-        dihedral_classes = set()
-        for core in core_types:
-            if core in class_mappings and 'dihedral' in class_mappings[core]:
-                dihedral_classes.add(class_mappings[core]['dihedral'])
-            else:
-                dihedral_classes.add(core)
-        return dihedral_classes
-
-    def _get_compass_improper_classes(self, core_types: Set[str], class_mappings: Dict) -> Set[str]:
-        """Get improper classes for all used core types."""
-        improper_classes = set()
-        for core in core_types:
-            if core in class_mappings and 'improper' in class_mappings[core]:
-                improper_classes.add(class_mappings[core]['improper'])
-            else:
-                improper_classes.add(core)
-        return improper_classes
-
-    def _compass_replace_matches(self, line: str, core_types: Set[str]) -> bool:
-        """Check if a replace{} line involves used core types."""
-        # Replace lines look like: @atom:c4 @atom:*~pc4~b*~a*~d*~i*
-        for core in core_types:
-            if f"@atom:{core}" in line or f"~p{core}~" in line:
-                return True
-        return False
-
-    def _compass_type_matches(self, line: str, core_types: Set[str]) -> bool:
-        """Check if a COMPASS line references used core types.
-
-        Handles both simple types (e.g., @atom:c4 in masses) and
-        extended types (e.g., @atom:*~pc4~b*~a*~d*~i* in pair_coeffs).
+        Patterns are matched against full type names with shell-style
+        wildcards, as moltemplate does ("@atom:*~p*~bc4~ac4~d*~i*").  A
+        definition whose patterns each match some used type may apply to
+        the system; the others cannot and are dropped.
         """
-        for core in core_types:
-            # Match extended format with ~p prefix
-            if f"~p{core}~" in line:
-                return True
-            # Match simple type format (used in masses)
-            if f"@atom:{core} " in line or f"@atom:{core}\t" in line or line.endswith(f"@atom:{core}"):
-                return True
-        return False
-
-    def _compass_bond_matches_v2(self, line: str, bond_classes: Set[str]) -> bool:
-        """Check if a COMPASS bond line references used bond classes."""
-        # Need both atom types to match their bond class
-        parts = line.split('@atom:')
-        match_count = 0
-        for part in parts[1:]:  # Skip first split part
-            for bc in bond_classes:
-                if f"~b{bc}~" in part:
-                    match_count += 1
-                    break
-        return match_count >= 2
-
-    def _compass_angle_matches_v2(self, line: str, angle_classes: Set[str]) -> bool:
-        """Check if a COMPASS angle line references used angle classes."""
-        parts = line.split('@atom:')
-        match_count = 0
-        for part in parts[1:]:
-            for ac in angle_classes:
-                if f"~a{ac}~" in part:
-                    match_count += 1
-                    break
-        return match_count >= 3
-
-    def _compass_dihedral_matches_v2(self, line: str, dihedral_classes: Set[str]) -> bool:
-        """Check if a COMPASS dihedral line references used dihedral classes."""
-        parts = line.split('@atom:')
-        match_count = 0
-        for part in parts[1:]:
-            for dc in dihedral_classes:
-                if f"~d{dc}~" in part:
-                    match_count += 1
-                    break
-        return match_count >= 4
-
-    def _compass_improper_matches_v2(self, line: str, improper_classes: Set[str]) -> bool:
-        """Check if a COMPASS improper line references used improper classes."""
-        parts = line.split('@atom:')
-        match_count = 0
-        for part in parts[1:]:
-            for ic in improper_classes:
-                if f"~i{ic}~" in part:
-                    match_count += 1
-                    break
-        return match_count >= 4
-
+        patterns = re.findall(r'@atom:(\S+)', line.split('#', 1)[0])
+        return bool(patterns) and all(
+            any(fnmatch.fnmatchcase(name, pattern) for name in used_full_names)
+            for pattern in patterns
+        )
