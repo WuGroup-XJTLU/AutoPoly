@@ -87,9 +87,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fail).
 - **Regression tests** for the issues exposed by running built
   film-on-substrate systems through LAMMPS.
+- **Optional antechamber typing for GAFF/GAFF2** —
+  `typer_options={"typing_backend": "antechamber"}` (in `generate()` or
+  `UnitTyper`) takes the atom types from an AmberTools antechamber the user
+  installed (`antechamber` option, then `$AMBERHOME/bin`, then `PATH`).
+  AutoPoly ships no AmberTools binaries, and there is no silent fallback
+  to the SMARTS table. Charges stay Gasteiger and parameters still come
+  from the bundled `.lt` files; types those files do not define are
+  rejected. Checked against AmberTools 26.0.
+- **GAFF typing tools and reference data** — `tools/generate_gaff_fdefn.py`
+  generates the GAFF/GAFF2 SMARTS tables from the antechamber rules;
+  `tools/make_gaff_reference.py` writes antechamber's types for 152
+  polymer-relevant molecules to `tests/data/gaff_reference_types.json`,
+  which `tests/unit/test_gaff_typing.py` checks the tables against.
 
 ### Changed
 
+- **GAFF2 parameters updated to 2.2.30** (Oct 2025; was 2.11 from
+  May 2016) — `gaff2.lt` is regenerated from the GAFF2 2.2.30 `gaff2.dat`.
+  GAFF2 systems get the new parameter values. (Contributed in #8.)
+- **Atoms with no force-field type now stop stage 2** — `SMARTSTyper`
+  raises `AtomTypingError` listing the untyped atoms (`strict=False` only
+  logs them), and `UnitTyper` no longer writes an element placeholder
+  such as `@atom:h`. Before, the placeholder failed later in moltemplate
+  ("No bond types defined") or, for GAFF, was a valid but wrong type
+  (`@atom:c` is the carbonyl carbon) that went through silently.
 - **Built-in silica slabs go through the materials foundation** —
   `SubstrateSpec(builder=...)` slabs are recorded as stage-1 inorganic
   entries in `geometry.json` and typed in stage 2 by the registered
@@ -110,6 +132,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`force_field="gaff"` used GAFF2 parameters** (output change for
+  GAFF) — the GAFF parameter subset was cut from `gaff2.lt`; it now comes
+  from `gaff.lt`. The `pe_on_quartz_gaff` golden settings change only in
+  their pair/bond/angle/dihedral coefficients. (Contributed in #8.)
+- **GAFF/GAFF2 atom types did not match antechamber** (output change for
+  GAFF and GAFF2) — the hand-written SMARTS table disagreed with
+  antechamber (AmberTools 26.0) on 3529 of 25963 atoms (582 of 976
+  molecules, FreeSolv and MiniDrugBank) for GAFF and 4598 for GAFF2. Main
+  errors: aromatic H typed `h4` instead of `ha`; H on C next to S typed
+  `hc` instead of `h1`; amide N typed `n3`; S=O, N=O and P=O oxygens left
+  untyped; `ce`/`cf`/`c2` mixed up in conjugated chains; pyridine-type
+  carbons typed `cd`; wrong `h2`/`h3` counts. The tables are now generated
+  from the antechamber rules (`tools/generate_gaff_fdefn.py`) with
+  antechamber's pairing of conjugated types (cc/cd, ce/cf, cp/cq, nc/nd,
+  ...) and planar-ring handling done in `SMARTSTyper`. They disagree on 33
+  of the 25963 atoms (7 unusual molecules, e.g. a cumulene). GAFF2 has
+  its own table with the GAFF2-only types (`c5`, `c6`, `cs`, `ns`, `nt`,
+  `nu`, `nv`, `nx`-`nz`, `n+`, `n5`-`n9`). Deliberate difference: water
+  stays `ow`/`hw`. Molecules that were already typed right (e.g. PE)
+  are unchanged.
+- **SMARTS typing dropped matches on long chains** (output change for
+  chains of roughly 900+ atoms, all SMARTS force fields) — typing went
+  through RDKit's feature factory, which stops at 1000 matches per
+  pattern and per recursive SMARTS, so some atoms silently got a
+  lower-priority type or none. Examples: C300H602 with GAFF, 200 H typed
+  `ha` instead of `hc` (LOPLS: 92 atoms wrong); PEO (2103 atoms), about
+  200 atoms untyped in every force field; PS (1605 atoms), 100 untyped
+  OPLS-AA atoms. `SMARTSTyper` now matches the same patterns without
+  limits; on 1130 small molecules the types are identical to before in
+  all six SMARTS force fields, and typing a 1605-atom chain takes
+  ~0.01 s instead of 20-80 s.
 - **OPLS-AA amide N-alkyl hydrogen typing** — hydrogens on sp3 carbons adjacent to amide, imide, urea, or carbamate nitrogen now use the existing OPLS-AA type 911 instead of falling back to the invalid element placeholder `@atom:h`. This restores polyurethane/urea segment typing without adding force-field parameters.
 - **CLAYFF sigma** — CLAYFF publishes the well-minimum distance R0;
   the built-in table converted R0 to sigma twice, so CLAYFF Si/O sigmas

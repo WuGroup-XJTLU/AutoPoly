@@ -99,9 +99,13 @@ Causes and fixes:
 
 Inspect the `.lt` files in the output's `moltemplate/` directory — the terminal output names the file and line of the syntax error.
 
+### AtomTypingError: atoms matched no rule
+
+The selected force field's SMARTS table has no type for some atoms; the message lists them (element, index, and bonded neighbours) and the table file. Choose a force field that covers that chemistry (e.g. `"openff"`), or extend the table. Earlier versions wrote an element placeholder such as `@atom:h` for these atoms instead, which surfaced later as a moltemplate "No bond types defined" error (or, for GAFF, as a valid but wrong type).
+
 ### No bond types defined for the bond between atoms
 
-This usually means one atom fell back to an element placeholder such as `@atom:h` instead of receiving a force-field type. Search the generated `build/<force_field>/*.lt` files for that placeholder, then check whether the corresponding chemistry is covered by the selected force field's SMARTS table. Placeholder types are not valid moltemplate force-field types, so bond, angle, and dihedral lookup fails.
+Both atoms have types, but the force field's `.lt` file has no bond (or angle/dihedral) parameters for that type combination. Check the types in the generated `build/<force_field>/*.lt` files; the chemistry may need a different force field.
 
 ## Installation Issues
 

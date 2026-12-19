@@ -1,6 +1,7 @@
 """Tests for UnitTyper (stage 2) and multi-FF typing from one geometry."""
 
 import json
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,7 @@ from rdkit import Chem
 from AutoPoly.core.exceptions import ValidationError
 from AutoPoly.pipeline.geometry import GeometryBuilder, GeometryConfig
 from AutoPoly.models.molecule import Molecule
-from AutoPoly.monomers.monomer_generator import SMARTSTyper
+from AutoPoly.monomers.monomer_generator import AtomTypingError, SMARTSTyper
 from AutoPoly.models.polymer import Polymer
 from AutoPoly.core.system import System
 from AutoPoly.pipeline.typing import UnitTyper
@@ -215,14 +216,27 @@ class TestTyping:
         geom = GeometryBuilder(
             system, "sol", GeometryConfig(use_mc_chain_growth=False)
         ).build([water])
-        library = UnitTyper(geom.dir, "oplsaa").type()
+        # GAFF has water types (ow/hw); the OPLS-AA table does not (below).
+        library = UnitTyper(geom.dir, "gaff").type()
 
         water_units = [u for u in library.units if u.id == "water"]
         assert len(water_units) == 1
         assert water_units[0].kind == "molecule"
         assert water_units[0].count == 4
-        build_dir = Path(geom.dir).parent / "build" / "oplsaa"
+        build_dir = Path(geom.dir).parent / "build" / "gaff"
         assert (build_dir / "water.lt").is_file()
+        types = [row[1] for row in _lt_atom_types(build_dir / "water.lt")]
+        assert types == ["@atom:ow", "@atom:hw", "@atom:hw"]
+
+    def test_untyped_molecule_raises(self, tmp_path):
+        """Atoms the table cannot type stop stage 2 (no '@atom:o' placeholder)."""
+        system = System(out=str(tmp_path / "out"))
+        water = Molecule(Count=1, Smiles="O", Name="water")
+        geom = GeometryBuilder(
+            system, "sol", GeometryConfig(use_mc_chain_growth=False)
+        ).build([water])
+        with pytest.raises(AtomTypingError, match="match no oplsaa atom-type rule"):
+            UnitTyper(geom.dir, "oplsaa").type()
 
     def test_molecule_radius_derived_from_geometry(self, tmp_path):
         """Collision radius comes from conformer size, not a fixed default."""
@@ -232,7 +246,7 @@ class TestTyping:
         geom = GeometryBuilder(
             system, "sol", GeometryConfig(use_mc_chain_growth=False)
         ).build([water, benzene])
-        library = UnitTyper(geom.dir, "oplsaa").type()
+        library = UnitTyper(geom.dir, "gaff").type()
 
         radii = {u.id: u.radius for u in library.units}
         # Small molecule: tighter than the legacy fixed 3.0 A default

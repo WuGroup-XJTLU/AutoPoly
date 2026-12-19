@@ -384,6 +384,7 @@ class TestGenerateEndToEnd:
         result = generate(
             system, "film_on_water", [film],
             substrate=spec,
+            force_field="gaff",  # the OPLS-AA table has no water types
             box_dims=(40.0, 40.0, 60.0),
             geometry_config=GeometryConfig(use_mc_chain_growth=False),
             rng_seed=3,

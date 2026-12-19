@@ -69,7 +69,7 @@ FORCE_FIELD_REGISTRY = {
     "gaff2": {
         "lt_file": "gaff2.lt",
         "inherits": "GAFF2",
-        "fdefn": "gaff_lt.fdefn",
+        "fdefn": "gaff2_lt.fdefn",
     },
     "dreiding": {
         "lt_file": "dreiding.lt",

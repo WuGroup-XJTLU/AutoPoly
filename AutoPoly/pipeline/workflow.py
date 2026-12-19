@@ -99,10 +99,12 @@ def generate(
             any element may be None (auto-sized). Overrides box_size per
             axis where given.
         typer_options: Optional force-field-specific typing options, forwarded
-            to the stage-2 typer. Currently only used for
-            force_field="openff" (OpenFFTyper kwargs: ``offxml``,
-            ``charge_method`` ("nagl"/"am1bcc"/"gasteiger"), ``nagl_model``,
-            ``neutralize``).
+            to the stage-2 typer. For force_field="openff": OpenFFTyper
+            kwargs (``offxml``, ``charge_method``
+            ("nagl"/"am1bcc"/"gasteiger"), ``nagl_model``, ``neutralize``).
+            For "gaff"/"gaff2": ``{"typing_backend": "antechamber"}`` takes
+            the atom types from a user-installed AmberTools antechamber
+            (optional ``antechamber`` path and ``timeout``).
         packing: Optional NanocompositePacking (strategy
             "nanocomposite_mc": initial/target density, clearances, gap,
             seed).

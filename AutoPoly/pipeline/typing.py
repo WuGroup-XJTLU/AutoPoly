@@ -114,9 +114,12 @@ class UnitTyper:
             force_field: One of oplsaa, lopls, gaff, gaff2, dreiding, compass,
                 openff.
             output_dir: Build directory (default: <project>/build/<ff>).
-            typer_options: Force-field-specific typer options. Currently only
-                used for "openff" (forwarded to OpenFFTyper: offxml,
-                charge_method, nagl_model, neutralize).
+            typer_options: Force-field-specific typer options. For "openff"
+                they are forwarded to OpenFFTyper (offxml, charge_method,
+                nagl_model, neutralize). For "gaff"/"gaff2",
+                {"typing_backend": "antechamber"} takes the atom types from
+                a user-installed AmberTools antechamber (optional keys:
+                "antechamber" executable path, "timeout" in seconds).
             inorganic_force_fields: Optional {component id: inorganic force
                 field} overrides for the stored inorganic components (e.g.
                 {"substrate": "clayff"} types a built-in silica slab with
@@ -158,12 +161,41 @@ class UnitTyper:
             from ..forcefields.openff_typing import OpenFFTyper
             self.typer = OpenFFTyper(**self.typer_options)
         else:
-            if self.typer_options:
+            self.typer = self._make_smarts_or_antechamber_typer()
+
+    def _make_smarts_or_antechamber_typer(self):
+        """
+        Typer for the table-based force fields.
+
+        gaff/gaff2 accept typer_options={"typing_backend": "antechamber"}
+        (plus optional "antechamber" path and "timeout") to take the atom
+        types from a user-installed AmberTools antechamber instead of the
+        SMARTS table. Other force fields take no typer_options.
+        """
+        options = dict(self.typer_options)
+        backend = options.pop("typing_backend", "smarts")
+        if backend == "antechamber" and self.force_field in ("gaff", "gaff2"):
+            unknown = set(options) - {"antechamber", "timeout"}
+            if unknown:
                 raise ValidationError(
-                    "typer_options is only supported for force_field='openff' "
-                    f"(got force_field='{force_field}')"
+                    f"Unknown typer_options for the antechamber backend: "
+                    f"{sorted(unknown)} (allowed: antechamber, timeout)"
                 )
-            self.typer = SMARTSTyper(force_field, verbose=False)
+            from ..forcefields.antechamber_typing import AntechamberTyper
+            return AntechamberTyper(self.force_field, **options)
+        if backend not in ("smarts", "antechamber"):
+            raise ValidationError(
+                f"typing_backend must be 'smarts' or 'antechamber', "
+                f"got {backend!r}"
+            )
+        if backend == "antechamber" or options:
+            raise ValidationError(
+                f"typer_options {sorted(self.typer_options)} are not "
+                f"supported for force_field='{self.force_field}'. Only "
+                "'openff' options and, for gaff/gaff2, "
+                "typing_backend='antechamber' are accepted."
+            )
+        return SMARTSTyper(self.force_field, verbose=False)
 
     # ------------------------------------------------------------------
     # Public API
@@ -433,11 +465,21 @@ class UnitTyper:
         return rows
 
     def _atom_type(self, atom, element: str) -> str:
-        """Atom type property with the legacy element fallback."""
+        """
+        Atom type assigned by the typer.
+
+        Raises:
+            AtomTypingError: The atom has no type. (This used to fall
+                back to "@atom:<element>", which for GAFF is a valid but
+                wrong type, e.g. "@atom:c" is the carbonyl carbon.)
+        """
         try:
             return atom.GetProp("AtomType")
         except KeyError:
-            return f"@atom:{element.lower()}"
+            raise AtomTypingError(
+                f"Atom {atom.GetIdx()} ({element}) has no "
+                f"{self.force_field} atom type"
+            ) from None
 
     def _atom_charge(self, atom, atom_type: str) -> float:
         """Per-atom charge: Gasteiger (gaff/gaff2) or .fdefn charge table."""
