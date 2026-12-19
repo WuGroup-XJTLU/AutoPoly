@@ -1,6 +1,7 @@
 """Tests for UnitTyper (stage 2) and multi-FF typing from one geometry."""
 
 import json
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -13,10 +14,11 @@ from AutoPoly.models.molecule import Molecule
 from AutoPoly.monomers.monomer_generator import AtomTypingError, SMARTSTyper
 from AutoPoly.models.polymer import Polymer
 from AutoPoly.core.system import System
-from AutoPoly.pipeline.typing import UnitTyper
+from AutoPoly.pipeline.typing import UnitTyper, mol_from_mapped_smiles
 from AutoPoly.pipeline.units import UnitLibrary
 
 PE_SEQUENCE = ["CC[*]", "[*]CC[*]", "[*]CC"]
+POLYACETYLENE = ["C=C[*]"] + ["[*]C=C[*]"] * 6 + ["[*]C=C"]
 
 
 def _build_geometry(tmp_path, models=None, name="pe"):
@@ -312,3 +314,92 @@ class TestTyping:
         assert loaded.force_field == "oplsaa"
         assert len(loaded.polymer_units) == 2
         loaded.validate(build_dir)
+
+
+def _written_chain(build_dir, poly="poly_1"):
+    """
+    Variant per position, per-position {atom id: (type, charge)} and the
+    junction bonds (pos, atom id, pos, atom id) of a written poly_N.lt.
+    """
+    text = (build_dir / f"{poly}.lt").read_text()
+    names = re.findall(r"monomer\[\d+\] = new (\w+)", text)
+    atoms = [{aid: (t.split(":")[-1], q)
+              for aid, t, q in _lt_atom_types(build_dir / f"{name}.lt")}
+             for name in names]
+    junctions = [
+        (int(i), a, int(j), b) for i, a, j, b in re.findall(
+            r"\$atom:monomer\[(\d+)\]/(\w+)\s+\$atom:monomer\[(\d+)\]/(\w+)",
+            text)
+    ]
+    return names, atoms, junctions
+
+
+class TestPositionDependentTypes:
+    """A variant is reused at every position with its chemistry; positions
+    whose types differ (context beyond the monomer) get their own variant."""
+
+    @pytest.mark.parametrize("ff", ["gaff", "gaff2"])
+    def test_polyacetylene_paired_types_alternate(self, tmp_path, ff):
+        """GAFF's ce/cf alternate along the conjugated backbone with a period
+        of two monomers: each C=C is ce=cf or cf=ce and each junction single
+        bond joins equal types (ce-ce, cf-cf), as antechamber types
+        octatetraene (c2 ce ce cf cf ce ce c2). Reusing one middle variant
+        made every junction a ce-cf (double-bond) term."""
+        models = [Polymer(chain_num=2, sequence=POLYACETYLENE)]
+        geom = _build_geometry(tmp_path, models, name="pa")
+        UnitTyper(geom.dir, ff).type()
+        build_dir = Path(geom.dir).parent / "build" / ff
+
+        for poly in ("poly_1", "poly_2"):
+            names, atoms, junctions = _written_chain(build_dir, poly)
+            bases = [n.replace("_T1", "") for n in names]
+            assert set(bases[1:-1]) == {"monomer_0_1i", "monomer_0_1i_p2"}
+            assert bases[1:-1:2] == ["monomer_0_1i"] * 3
+            carbons = [[t for aid, (t, _) in a.items() if aid.startswith("C")]
+                       for a in atoms]
+            assert "c2" in carbons[0] and "c2" in carbons[-1]   # CH2= ends
+            for c in carbons[1:-1]:
+                assert sorted(c) == ["ce", "cf"]          # C=C: ce=cf
+            assert len(junctions) == len(names) - 1
+            for i, a, j, b in junctions:
+                assert atoms[i][a][0] == atoms[j][b][0]   # single: ce-ce/cf-cf
+                assert atoms[i][a][0] in ("ce", "cf")
+            total = sum(q for a in atoms for _, q in a.values())
+            assert abs(total) < 1e-6
+
+    def test_pe_writes_one_middle_variant(self, tmp_path):
+        """No context-dependent types: nothing is split."""
+        geom = _build_geometry(tmp_path, [Polymer(
+            chain_num=1, sequence=["CC[*]"] + ["[*]CC[*]"] * 5 + ["[*]CC"])])
+        for ff in ("oplsaa", "gaff2"):
+            UnitTyper(geom.dir, ff).type()
+            build_dir = Path(geom.dir).parent / "build" / ff
+            assert not list(build_dir.glob("*_p*.lt"))
+            names, _, _ = _written_chain(build_dir)
+            assert {n.replace("_T1", "") for n in names[1:-1]} == {"monomer_0_1i"}
+
+    def test_split_variants_match_whole_chain_typing(self, tmp_path):
+        """Every written position carries the whole-chain types of its atoms
+        (joined through the map numbers of the split variants)."""
+        models = [Polymer(chain_num=1, sequence=POLYACETYLENE)]
+        geom = _build_geometry(tmp_path, models, name="pa")
+        typer = UnitTyper(geom.dir, "gaff")
+        typer.type()
+        chain_mol = mol_from_mapped_smiles(
+            geom.data["chain_graphs"]["model_0"]["smiles_mapped"])
+        SMARTSTyper("gaff", verbose=False).assign_atom_types(chain_mol)
+        ref = {a.GetAtomMapNum(): a.GetProp("AtomType").split(":")[-1]
+               for a in chain_mol.GetAtoms()}
+        build_dir = Path(geom.dir).parent / "build" / "gaff"
+        names, atoms, _ = _written_chain(build_dir)
+        variants = typer.geometry["variants"]
+        for name, written in zip(names, atoms):
+            entry = variants[name]
+            for k, a in enumerate(entry["atoms"]):
+                aid = f"{a['element']}{k + 1}"
+                assert written[aid][0] == ref[a["map_num"]]
+        # the split variant is joined to another position's atoms
+        base = {a["map_num"] for a in variants["monomer_0_1i"]["atoms"]}
+        split = {a["map_num"] for a in variants["monomer_0_1i_p2"]["atoms"]}
+        assert split and not base & split
+        assert any("_p2" in n for n in names)

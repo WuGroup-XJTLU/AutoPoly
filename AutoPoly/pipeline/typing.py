@@ -510,6 +510,7 @@ class UnitTyper:
     # ------------------------------------------------------------------
     def _write_variant_files(self, typed_chains: Dict[str, Chem.Mol]) -> List[str]:
         """Write one typed .lt file per geometry variant. Returns file names."""
+        self._split_position_dependent_variants(typed_chains)
         lookups = {
             model_id: self._chain_lookup(mol, model_id)
             for model_id, mol in typed_chains.items()
@@ -527,6 +528,168 @@ class UnitTyper:
             self._write_monomer_lt(name, variant, rows[name])
             written.append(f"{name}.lt")
         return written
+
+    def _split_position_dependent_variants(
+        self, typed_chains: Dict[str, Chem.Mol]
+    ) -> None:
+        """
+        Give chain positions whose atom types differ from their variant's
+        their own variant.
+
+        A variant holds the types of one occurrence (the first chain
+        position with that chemistry) and is reused at every position with
+        the same chemistry. But a type can depend on more than its monomer:
+        GAFF's paired types (ce/cf, cc/cd, ...) alternate along a conjugated
+        backbone, so polyacetylene's monomers alternate between ce=cf and
+        cf=ce, and reusing one of them makes every junction bond a ce-cf
+        double bond; any type can also depend on a neighbouring monomer
+        near the chain ends or at a block junction. Every position is
+        therefore matched onto its variant (_occurrence_order), and each
+        set of positions whose types differ from the representative's gets
+        a variant "<name>_p<pos>" (and "<name>_p<pos>_T1"): the same atoms,
+        bonds and coordinates, joined by map numbers to that position, so
+        it takes that position's types and charges.
+
+        The chain placements in self.geometry are remapped onto the new
+        variants (in memory; geometry.json is not changed). Ring topologies
+        are left as they are: their chain graph is a capped linear chain
+        whose end positions do not exist in the ring.
+        """
+        variants = self.geometry["variants"]
+        for model_id, mol in typed_chains.items():
+            chains = [c for c in self.geometry["chains"]
+                      if c["model_id"] == model_id]
+            if not chains or chains[0]["topology"] == "ring":
+                continue
+            n = len(chains[0]["placements"])
+            if n < 2:
+                continue
+            if any(len(c["placements"]) != n for c in chains):
+                raise ValidationError(
+                    f"Chains of {model_id} differ in length; cannot join "
+                    "chain positions onto the typed chain"
+                )
+            frags = self._monomer_fragments(model_id, mol, n)
+            index_of = {a.GetAtomMapNum(): a.GetIdx() for a in mol.GetAtoms()}
+
+            positions: Dict[str, List[int]] = {}
+            for pos, p in enumerate(chains[0]["placements"]):
+                name = p["variant"]
+                base = variants[name].get("t1_variant_of") or name
+                positions.setdefault(base, []).append(pos)
+
+            remap: Dict[int, str] = {}
+            for base, poss in positions.items():
+                if len(poss) < 2:
+                    continue
+                entry = variants[base]
+                rep = [index_of[a["map_num"]] for a in entry["atoms"]]
+                rep_set = set(rep)
+                groups: Dict[tuple, List[Tuple[int, List[int]]]] = {}
+                rep_types = None
+                for pos in poss:
+                    if set(frags[pos]) == rep_set:
+                        order = rep
+                    else:
+                        order = self._occurrence_order(mol, rep, frags[pos], base)
+                    types = tuple(
+                        mol.GetAtomWithIdx(i).GetProp("AtomType")
+                        if mol.GetAtomWithIdx(i).HasProp("AtomType") else None
+                        for i in order
+                    )
+                    if order is rep:
+                        rep_types = types
+                    groups.setdefault(types, []).append((pos, order))
+                if rep_types is None:
+                    raise ValidationError(
+                        f"Variant '{base}': its representative occurrence is "
+                        f"not a monomer of the {model_id} chain"
+                    )
+                if len(groups) == 1:
+                    continue
+                for types, members in groups.items():
+                    if types == rep_types:
+                        continue
+                    pos0, order = members[0]
+                    name = f"{base}_p{pos0}"
+                    maps = [mol.GetAtomWithIdx(i).GetAtomMapNum() for i in order]
+                    variants[name] = dict(entry, atoms=[
+                        dict(a, map_num=m) for a, m in zip(entry["atoms"], maps)])
+                    t1 = variants.get(f"{base}_T1")
+                    if t1 is not None:
+                        variants[f"{name}_T1"] = dict(
+                            t1, t1_variant_of=name, atoms=[
+                                dict(a, map_num=m)
+                                for a, m in zip(t1["atoms"], maps)])
+                    for pos, _ in members:
+                        remap[pos] = name
+                    diff = [f"{entry['atoms'][k]['element']}{k + 1} "
+                            f"{a.split(':')[-1]}->{b.split(':')[-1]}"
+                            for k, (a, b) in enumerate(zip(rep_types, types))
+                            if a != b]
+                    logger.info(
+                        f"{self.force_field}: atom types of {base} differ at "
+                        f"chain positions {[p for p, _ in members]} "
+                        f"({', '.join(diff[:6])}"
+                        f"{', ...' if len(diff) > 6 else ''}); "
+                        f"they use {name}.lt"
+                    )
+            for chain in chains:
+                for pos, p in enumerate(chain["placements"]):
+                    if pos in remap:
+                        is_t1 = bool(variants[p["variant"]].get("t1_variant_of"))
+                        p["variant"] = remap[pos] + ("_T1" if is_t1 else "")
+
+    @staticmethod
+    def _occurrence_order(
+        mol: Chem.Mol, rep: List[int], frag, label: str
+    ) -> List[int]:
+        """
+        Chain atom indices of one monomer occurrence, in the LT order of
+        its variant (whose representative occurrence's atoms are ``rep``).
+
+        The two fragments are matched with elements, formal charges and
+        bond orders, and their connection atoms (which carry the inter-bond
+        markers: even offset = right connection, odd = left) can only map
+        onto each other. Atoms that the remaining symmetries swap (the H of
+        a CH2, ...) are equivalent in the whole chain, so any match is
+        correct.
+        """
+        def anchored(atoms) -> Chem.Mol:
+            rw = Chem.RWMol()
+            local = {}
+            for ci in atoms:
+                atom = mol.GetAtomWithIdx(ci)
+                m = atom.GetAtomMapNum()
+                z = atom.GetAtomicNum()
+                if INTER_BOND_MAP_START <= m < GEOM_MAP_BASE:
+                    # pseudo-elements: right connection 117, left 118
+                    z = 117 + (m - INTER_BOND_MAP_START) % 2
+                new = Chem.Atom(z)
+                new.SetFormalCharge(atom.GetFormalCharge())
+                new.SetIsAromatic(atom.GetIsAromatic())
+                new.SetNoImplicit(True)
+                local[ci] = rw.AddAtom(new)
+            for ci in atoms:
+                for bond in mol.GetAtomWithIdx(ci).GetBonds():
+                    cj = bond.GetOtherAtomIdx(ci)
+                    if cj in local and cj > ci:
+                        rw.AddBond(local[ci], local[cj], bond.GetBondType())
+            out = rw.GetMol()
+            out.UpdatePropertyCache(strict=False)
+            return out
+
+        frag = list(frag)
+        match = ()
+        if len(frag) == len(rep):
+            match = anchored(frag).GetSubstructMatch(
+                anchored(rep), useChirality=False)
+        if not match:
+            raise ValidationError(
+                f"Could not map a chain position onto variant '{label}' "
+                "(its chemistry differs from the variant's)"
+            )
+        return [frag[k] for k in match]
 
     def _neutralize_variants(self, rows: Dict[str, List[Dict[str, Any]]]) -> None:
         """
@@ -1006,57 +1169,7 @@ class UnitTyper:
             raise ValidationError(f"No chains reference {model_id}")
         placements = chains[0]["placements"]
         n = len(placements)
-
-        map_of = {a.GetIdx(): a.GetAtomMapNum() for a in mol.GetAtoms()}
-
-        def is_marker(m: int) -> bool:
-            return INTER_BOND_MAP_START <= m < GEOM_MAP_BASE
-
-        def is_boundary_bond(i: int, j: int) -> bool:
-            """
-            True for inter-monomer bonds. ChainBuilder marks boundary b with
-            (100+2b on the left monomer's right connection, 101+2b on the
-            right monomer's left connection), so a boundary bond pairs an
-            even-offset marker with the consecutive odd one. A bond between a
-            monomer's own two connection atoms (e.g. [*]CC([*])...) pairs an
-            odd marker with the NEXT even one and is correctly excluded.
-            """
-            m1, m2 = map_of[i], map_of[j]
-            if not (is_marker(m1) and is_marker(m2)):
-                return False
-            lo, hi = min(m1, m2), max(m1, m2)
-            return (lo - INTER_BOND_MAP_START) % 2 == 0 and hi == lo + 1
-
-        boundary_bonds = [
-            (b.GetBeginAtomIdx(), b.GetEndAtomIdx())
-            for b in mol.GetBonds()
-            if is_boundary_bond(b.GetBeginAtomIdx(), b.GetEndAtomIdx())
-        ]
-        if len(boundary_bonds) != max(n - 1, 0):
-            raise ValidationError(
-                f"Chain {model_id}: expected {max(n - 1, 0)} inter-monomer "
-                f"marker bonds, found {len(boundary_bonds)}"
-            )
-
-        if boundary_bonds:
-            rw = Chem.RWMol(mol)
-            for i, j in boundary_bonds:
-                rw.RemoveBond(i, j)
-            frags = Chem.GetMolFrags(rw.GetMol(), sanitizeFrags=False)
-        else:
-            frags = (tuple(range(mol.GetNumAtoms())),)
-
-        if len(frags) != n:
-            raise ValidationError(
-                f"Chain {model_id}: decomposition gave {len(frags)} fragments "
-                f"for {n} placements"
-            )
-
-        def frag_key(frag) -> int:
-            ms = [map_of[i] for i in frag if is_marker(map_of[i])]
-            return min(ms) if ms else 0
-
-        ordered = sorted(frags, key=frag_key)
+        ordered = self._monomer_fragments(model_id, mol, n)
 
         occurrences = []
         for pos, frag in enumerate(ordered):
@@ -1116,6 +1229,65 @@ class UnitTyper:
             "boundary": boundary,
             "resolved": {},
         }
+
+    @staticmethod
+    def _monomer_fragments(model_id: str, mol: Chem.Mol,
+                           n: int) -> List[Tuple[int, ...]]:
+        """
+        Atom indices of each monomer of a chain molecule, in chain order.
+
+        Inter-monomer bonds are recovered from the inter-bond marker map
+        numbers (INTER_BOND_MAP_START..GEOM_MAP_BASE). ChainBuilder marks
+        boundary b with 100+2b on the left monomer's right connection and
+        101+2b on the right monomer's left connection, so a boundary bond
+        pairs an even-offset marker with the consecutive odd one. A bond
+        between a monomer's own two connection atoms (e.g. [*]CC([*])...)
+        pairs an odd marker with the NEXT even one and is correctly
+        excluded. Removing the boundary bonds yields the monomers; chain
+        order follows the marker numbers.
+        """
+        map_of = {a.GetIdx(): a.GetAtomMapNum() for a in mol.GetAtoms()}
+
+        def is_marker(m: int) -> bool:
+            return INTER_BOND_MAP_START <= m < GEOM_MAP_BASE
+
+        def is_boundary_bond(i: int, j: int) -> bool:
+            m1, m2 = map_of[i], map_of[j]
+            if not (is_marker(m1) and is_marker(m2)):
+                return False
+            lo, hi = min(m1, m2), max(m1, m2)
+            return (lo - INTER_BOND_MAP_START) % 2 == 0 and hi == lo + 1
+
+        boundary_bonds = [
+            (b.GetBeginAtomIdx(), b.GetEndAtomIdx())
+            for b in mol.GetBonds()
+            if is_boundary_bond(b.GetBeginAtomIdx(), b.GetEndAtomIdx())
+        ]
+        if len(boundary_bonds) != max(n - 1, 0):
+            raise ValidationError(
+                f"Chain {model_id}: expected {max(n - 1, 0)} inter-monomer "
+                f"marker bonds, found {len(boundary_bonds)}"
+            )
+
+        if boundary_bonds:
+            rw = Chem.RWMol(mol)
+            for i, j in boundary_bonds:
+                rw.RemoveBond(i, j)
+            frags = Chem.GetMolFrags(rw.GetMol(), sanitizeFrags=False)
+        else:
+            frags = (tuple(range(mol.GetNumAtoms())),)
+
+        if len(frags) != n:
+            raise ValidationError(
+                f"Chain {model_id}: decomposition gave {len(frags)} fragments "
+                f"for {n} placements"
+            )
+
+        def frag_key(frag) -> int:
+            ms = [map_of[i] for i in frag if is_marker(map_of[i])]
+            return min(ms) if ms else 0
+
+        return sorted(frags, key=frag_key)
 
     def _openff_occurrence_map(
         self, mol: Chem.Mol, frag, entry: Dict[str, Any]

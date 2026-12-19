@@ -269,6 +269,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `none` but the `improper_coeff` lines stayed in system.in.settings
   ("Improper_coeff command before improper_style is defined"). They are
   now commented out (same for bonds/angles/dihedrals).
+- **Atom types that depend on the neighbouring monomer were copied from
+  one chain position** (output change for chains whose monomers are typed
+  differently at different positions) — a monomer variant file carries
+  the types of the first chain position with its chemistry, next to the
+  head group, and is reused at every position with that chemistry. In a
+  PET chain `["C[*]", "[*]OCCOC(=O)c1ccc(cc1)C(=O)[*]", ...]` under
+  OPLS-AA, the first repeat unit's O is bonded to the methyl head, so
+  every ester O-CH2 of the chain got dialkyl-ether types (180/182/185
+  instead of 467/490/469), so its units were not neutral. Polyurethane
+  got the same ether types, and the aryl ethers of polycarbonate and
+  polysulfone-type chains got anisole types (179/199) instead of
+  carbonate (773/472) or diphenyl-ether (177) types. GAFF's paired types alternate
+  along a conjugated backbone (polyacetylene's monomers alternate ce=cf
+  and cf=ce; DREIDING's `_b2` bond-order types likewise), so every
+  junction single bond got double-bond parameters. Each chain position
+  is now matched onto its variant, and positions whose types differ get
+  their own variant file `<name>_p<pos>.lt` with their own types and
+  charges (the OpenFF path already split variants this way).
 - **L-OPLS (`force_field="lopls"`) could not build any system** — the
   parameter subset read `loplsaa.lt` with integer atom types, so every
   L type (54L, 60LCH3, ...) was dropped and moltemplate stopped even for
