@@ -9,7 +9,7 @@ AutoPoly supports six built-in force fields plus an optional OpenFF backend. Pas
 | **GAFF** | `"gaff"` | Small molecules, drug-like compounds | Charges need care (see below) |
 | **GAFF2** | `"gaff2"` | Updated GAFF, improved parameters | Newer, less extensively tested |
 | **DREIDING** | `"dreiding"` | Generic systems, metals, inorganics | Generic parameters, less accurate for organics |
-| **COMPASS** | `"compass"` | Commercial polymers, condensed phases | Class II — needs the LAMMPS CLASS2 package |
+| **COMPASS** | `"compass"` | Class II models of polyolefins, PS, polyethers, PVA/PVAc, polyimides, PDMS | Published parameter set only (no halogens, amides, most esters, …); needs the LAMMPS CLASS2 package |
 | **OpenFF (Sage)** | `"openff"` | SMIRNOFF direct chemical perception, broad organic coverage | Optional dependency (openff-toolkit; NAGL needs Python ≤ 3.12); no `topology="ring"` yet; not supported by the reactor |
 
 ## The force fields in detail
@@ -60,7 +60,9 @@ A generic force field with near-universal element coverage, including metals and
 
 ### COMPASS — `"compass"`
 
-A Class II force field (with cross-terms) validated extensively against commercial polymers — excellent densities and mechanical properties for polyolefins, polyesters, and polyamides. Requires LAMMPS built with the CLASS2 package.
+A Class II force field (with cross-terms). AutoPoly bundles the *published* COMPASS parameters (`compass_published.lt`, moltemplate's conversion of Sun 1998 and the follow-up papers), not the full commercial COMPASS. They cover alkanes and polyolefins, aromatic hydrocarbons (PS), alcohols and ethers (PEO, PVA, THF), acetate esters (PVAc), N-aryl imides (polyimides), siloxanes (PDMS), nitro groups and nitrate esters, alkyl azides, phosphazenes and small gases (CO2, CS2, SO2, N2, O2, H2, noble gases).
+
+Atom typing (`tools/generate_compass_fdefn.py`) stops with an error for chemistry that has no bond or angle parameters in this set: halogens, alkenes, ketones and aldehydes, acids, amines, amides, nitriles, sulfur compounds (except SO2/CS2), pyridines, water, and esters other than acetates (PMMA, polyacrylates, PET, polycarbonate). Use OPLS-AA, GAFF/GAFF2 or OpenFF for those. Partial charges are the COMPASS bond increments. Requires LAMMPS built with the CLASS2 package.
 
 *Citation: Sun, J. Phys. Chem. B 1998, 102, 7338–7364.*
 
@@ -99,7 +101,7 @@ System type?
 │
 ├─ Polymer only
 │  ├─ Commodity (PE, PP, PS) → OPLS-AA or LOPLS
-│  ├─ Commercial/industrial  → COMPASS
+│  ├─ Class II (polyolefins, PS, polyethers, PDMS) → COMPASS
 │  └─ Novel/exploratory      → OPLS-AA, or DREIDING for a first look
 │
 ├─ Small molecules only
@@ -112,7 +114,7 @@ System type?
 │
 └─ Special systems
    ├─ Metals, MOFs, inorganics → DREIDING
-   └─ High-accuracy polymer properties → COMPASS
+   └─ Class II cross terms, within its coverage → COMPASS
 ```
 
 ## Common pitfalls

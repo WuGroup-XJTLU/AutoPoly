@@ -571,7 +571,7 @@ generate(
 | GAFF | `"gaff"` | Small molecules, drug-like |
 | GAFF2 | `"gaff2"` | Updated GAFF |
 | DREIDING | `"dreiding"` | Generic, metals, inorganics |
-| COMPASS | `"compass"` | Commercial polymers |
+| COMPASS | `"compass"` | Class II: polyolefins, PS, polyethers, PDMS (published parameters) |
 | OpenFF (Sage) | `"openff"` | SMIRNOFF direct perception + NAGL GNN charges (optional install) |
 
 [Force field selection guide →](https://wugroup-xjtlu.github.io/AutoPoly/guides/force-fields/)
@@ -586,7 +586,7 @@ Quick guide:
 - **Small molecules/solvents** → GAFF or GAFF2
 - **Accurate densities** → LOPLS or COMPASS
 - **Exploratory/generic** → DREIDING
-- **Commercial polymers** → COMPASS
+- **Class II (polyolefins, PS, polyethers, PDMS)** → COMPASS
 
 **Note:** Gasteiger charges are assigned automatically for GAFF/GAFF2. For production runs, replace them with AM1-BCC or RESP charges in `system.in.charges`.
 

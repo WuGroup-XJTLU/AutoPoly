@@ -26,6 +26,8 @@ from AutoPoly.pipeline.typing import UnitTyper
 REPO = Path(__file__).resolve().parent.parent.parent
 COMPASS_LT = REPO / "AutoPoly" / "extern" / "moltemplate" / "force_fields" / "compass_published.lt"
 PMMA = ["CC(C)(C(=O)OC)[*]", "[*]CC(C)(C(=O)OC)[*]", "[*]CC(C)C(=O)OC"]
+# compass_published.lt has no c3prime-c4-c4 angle, so COMPASS refuses PMMA
+PVAC = ["CC(OC(C)=O)[*]", "[*]CC(OC(C)=O)[*]", "[*]CC(OC(C)=O)"]
 
 
 def _geometry(tmp_path, models, name="sys"):
@@ -153,9 +155,11 @@ def test_nagl_charges_for_gaff2(tmp_path):
 # ---------------------------------------------------------------------------
 # Neutralization in UnitTyper
 # ---------------------------------------------------------------------------
-@pytest.mark.parametrize("ff", ["gaff2", "oplsaa", "dreiding", "compass"])
-def test_written_chains_are_exactly_neutral(tmp_path, ff):
-    geom = _geometry(tmp_path, [Polymer(chain_num=2, sequence=PMMA, tacticity="syndiotactic")])
+@pytest.mark.parametrize("ff, sequence", [
+    ("gaff2", PMMA), ("oplsaa", PMMA), ("dreiding", PMMA), ("compass", PVAC)])
+def test_written_chains_are_exactly_neutral(tmp_path, ff, sequence):
+    geom = _geometry(tmp_path, [Polymer(chain_num=2, sequence=sequence,
+                                        tacticity="syndiotactic")])
     UnitTyper(geom.dir, ff).type()
     build = Path(geom.dir).parent / "build" / ff
     assert set(_chain_totals(build, geom.dir)) == {0}
