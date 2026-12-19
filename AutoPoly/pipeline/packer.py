@@ -43,6 +43,12 @@ from ..packing import (
     get_strategy,
 )
 from .units import UnitLibrary
+from .topology_check import format_missing, missing_bonded_terms
+from ..monomers.monomer_processing import extract_atom_types_from_lt
+
+#: Force fields typed from SMARTS tables and parameterized by rules
+#: (OpenFF writes every term explicitly).
+_TABLE_FORCE_FIELDS = ("oplsaa", "lopls", "gaff", "gaff2", "dreiding", "compass")
 
 MOLTEMPLATE_DIRNAME = "moltemplate"
 
@@ -153,6 +159,7 @@ class BoxPacker:
         if self.run_moltemplate:
             self._run_moltemplate_and_validate(units.force_field)
             self._patch_in_init_styles()
+            self._warn_missing_bonded_terms(units)
             logger.info("Processing output files")
             get_rid_of_lj_cut_coul_long(self.moltemplate_dir)
             cross = None
@@ -850,12 +857,16 @@ run             10000
     def _patch_in_init_styles(self) -> None:
         """
         Replace hybrid bond/angle/dihedral/improper styles with their
-        'none' form when system.data contains zero records of that kind.
+        'none' form when system.data contains zero records of that kind,
+        and comment out that kind's coefficient lines in system.in.settings.
 
         LAMMPS aborts when a hybrid sub-style is unused (e.g.
         'Improper hybrid sub-style cvff is not used'), which happens for
         any improper-free system (e.g. polyethylene films) because the
-        force-field .lt always declares hybrid styles.
+        force-field .lt always declares hybrid styles. With the style set
+        to 'none', a remaining coefficient line (moltemplate writes one for
+        every rule in the parameter file, used or not) aborts LAMMPS with
+        'Improper_coeff command before improper_style is defined'.
         """
         data_path = self.moltemplate_dir / "system.data"
         init_path = self.moltemplate_dir / "system.in.init"
@@ -867,7 +878,7 @@ run             10000
             if len(parts) == 2 and parts[0].isdigit():
                 counts[parts[1]] = int(parts[0])
         lines = init_path.read_text().splitlines()
-        changed = False
+        unused = set()
         for k, line in enumerate(lines):
             stripped = line.strip()
             for kind, style_cmd in self._STYLE_KINDS:
@@ -879,9 +890,55 @@ run             10000
                         f"'{stripped}' -> '{style_cmd} none'"
                     )
                     lines[k] = f"{style_cmd}  none"
-                    changed = True
-        if changed:
-            init_path.write_text("\n".join(lines) + "\n")
+                    unused.add(kind)
+        if not unused:
+            return
+        init_path.write_text("\n".join(lines) + "\n")
+
+        settings_path = self.moltemplate_dir / "system.in.settings"
+        if not settings_path.is_file():
+            return
+        settings = settings_path.read_text().splitlines()
+        n_commented = 0
+        for k, line in enumerate(settings):
+            words = line.split()
+            if words and words[0] in {f"{kind}_coeff" for kind in unused}:
+                settings[k] = f"# {line}  # unused: no {words[0][:-6]}s in system.data"
+                n_commented += 1
+        if n_commented:
+            logger.info(
+                f"Commented out {n_commented} unused coefficient line(s) "
+                f"for {sorted(unused)} in system.in.settings"
+            )
+            settings_path.write_text("\n".join(settings) + "\n")
+
+    def _warn_missing_bonded_terms(self, units: UnitLibrary) -> None:
+        """
+        Warn when moltemplate left angles/dihedrals out of system.data.
+
+        moltemplate only creates a term when a "By Type" rule matches its
+        atom types, so a combination the force field has no parameters for
+        is silently missing. Only the organic units' atom types are
+        checked (inorganic slabs/particles legitimately have none).
+        """
+        if units.force_field not in _TABLE_FORCE_FIELDS or not units.monomer_files:
+            return
+        data_path = self.moltemplate_dir / "system.data"
+        if not data_path.is_file():
+            return
+        type_names = set()
+        for rel in units.monomer_files:
+            path = self.moltemplate_dir / rel
+            if path.is_file():
+                type_names |= extract_atom_types_from_lt(str(path))
+        missing = missing_bonded_terms(data_path, type_names)
+        if any(missing.values()):
+            logger.warning(
+                f"No {units.force_field} parameters for "
+                f"{format_missing(missing)}: moltemplate left these terms "
+                "out of system.data. Check whether the force field covers "
+                "this chemistry, or add the missing parameters."
+            )
 
     # ------------------------------------------------------------------
     # Step 4: moltemplate + validation + post-processing

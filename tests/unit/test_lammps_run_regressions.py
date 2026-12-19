@@ -75,3 +75,36 @@ class TestRunScriptAndStylePatching:
         assert "improper_style  hybrid cvff" not in init
         # bonds/angles/dihedrals exist for PE: styles untouched
         assert "bond_style      hybrid harmonic" in init
+
+
+class TestStylePatchingSettings:
+    def test_unused_coeff_lines_are_commented_out(self, tmp_path):
+        """
+        moltemplate writes a coefficient line for every rule in the
+        parameter file. When a hybrid style is patched to 'none', leftover
+        '<kind>_coeff' lines would abort LAMMPS ('Improper_coeff command
+        before improper_style is defined'), so they are commented out.
+        """
+        from types import SimpleNamespace
+
+        from AutoPoly.pipeline.packer import BoxPacker
+
+        (tmp_path / "system.data").write_text(
+            "LAMMPS data\n\n 10 atoms\n 9 bonds\n 0 impropers\n\n"
+            " 1 improper types\n")
+        (tmp_path / "system.in.init").write_text(
+            "bond_style      hybrid harmonic\n"
+            "improper_style  hybrid cvff\n")
+        (tmp_path / "system.in.settings").write_text(
+            "bond_coeff 1 harmonic 300.0 1.5\n"
+            "improper_coeff 1 cvff 1.1 -1 2    # comment\n")
+        packer = SimpleNamespace(moltemplate_dir=tmp_path,
+                                 _STYLE_KINDS=BoxPacker._STYLE_KINDS)
+        BoxPacker._patch_in_init_styles(packer)
+
+        init = (tmp_path / "system.in.init").read_text()
+        assert "improper_style  none" in init
+        assert "bond_style      hybrid harmonic" in init
+        settings = (tmp_path / "system.in.settings").read_text().splitlines()
+        assert settings[0] == "bond_coeff 1 harmonic 300.0 1.5"
+        assert settings[1].startswith("# improper_coeff 1 cvff")

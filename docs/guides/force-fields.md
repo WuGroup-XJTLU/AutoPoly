@@ -50,6 +50,8 @@ generate(system, "pmma_gaff2", [polymer], force_field="gaff2",
 
 AutoPoly does not ship AmberTools (`conda install -c conda-forge ambertools`). The executable is looked up as the `antechamber` option, then `$AMBERHOME/bin/antechamber`, then `antechamber` on `PATH`; if none is found, typing fails rather than falling back. Only the atom types come from antechamber: charges are still Gasteiger, and parameters still come from the bundled `.lt` files, so a type those files do not define (e.g. for Si) is an error.
 
+Some GAFF/GAFF2 types have few parameters of their own: in AmberTools, parmchk2 fills in the rest from an equivalent type (for example the GAFF2 amide N-H type `ns` from `n`, ring carbons `c5`/`c6` from `c3`). AutoPoly does the same for parmchk2's equivalent types when it writes the parameter file; a parameter defined for the type itself always takes precedence. If an angle or dihedral still has no parameters, moltemplate leaves it out, and AutoPoly logs a warning listing the atom types of the missing terms.
+
 ### DREIDING — `"dreiding"`
 
 A generic force field with near-universal element coverage, including metals and inorganics. Ideal for exploratory structure generation and systems lacking specific parameters — but too approximate for quantitative production properties of organics.

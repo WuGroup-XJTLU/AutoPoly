@@ -99,3 +99,112 @@ def test_subset_uses_matching_source_parameters(ff, tmp_path):
     link = tmp_path / lt_file
     assert link.is_symlink()
     assert link.resolve() == subset.resolve()
+
+
+PE_MONOMER_LT = """\
+import "{lt_file}"
+PEMonomer inherits {cls} {{
+  write("Data Atoms") {{
+    $atom:c1 $mol @atom:c3  0.0  0.0  0.0  0.0
+    $atom:c2 $mol @atom:c3  0.0  1.5  0.0  0.0
+    $atom:h1 $mol @atom:hc  0.0  0.0  1.0  0.0
+    $atom:h2 $mol @atom:hc  0.0  1.5  1.0  0.0
+  }}
+  write("Data Bond List") {{
+    $bond:b1 $atom:c1 $atom:c2
+    $bond:b2 $atom:c1 $atom:h1
+    $bond:b3 $atom:c2 $atom:h2
+  }}
+}}
+"""
+
+
+def _by_type_rules(text, kind):
+    """(name, atom types) of every '@<kind>:' rule in a 'By Type' block."""
+    rules = []
+    for line in text.splitlines():
+        if f"@{kind}:" in line and "@atom:" in line and "_coeff" not in line:
+            name = re.search(rf"@{kind}:(\S+)", line).group(1)
+            rules.append((name, re.findall(r"@atom:(\S+)", line)))
+    return rules
+
+
+@pytest.mark.parametrize("ff", sorted(CASES))
+def test_subset_keeps_terms_between_monomers(ff, tmp_path):
+    """
+    A 2-carbon PE monomer has no c3-c3-c3 angle, but the chain does.
+
+    The subset used to keep only the angles/dihedrals found inside single
+    monomer files, so moltemplate silently skipped every backbone C-C-C
+    angle of PE. It must keep every rule whose atom types all occur in the
+    system (wildcards allowed), and only those, in source order.
+    """
+    lt_file, cls, _ = CASES[ff]
+    monomer = tmp_path / "monomer.lt"
+    monomer.write_text(PE_MONOMER_LT.format(lt_file=lt_file, cls=cls))
+    GAFFAnalyzer(str(tmp_path), str(EXTERN), ff).create_gaff_subset(
+        monomer_files=[str(monomer)])
+
+    subset = (tmp_path / "gaff_subset.lt").read_text()
+    source = (FF_DIR / lt_file).read_text()
+    used = {"c3", "hc", "*"}
+    for kind in ("bond", "angle", "dihedral", "improper"):
+        expected = [r for r in _by_type_rules(source, kind)
+                    if set(r[1]) <= used]
+        assert _by_type_rules(subset, kind) == expected, kind
+    assert ("c3-c3-c3", ["c3", "c3", "c3"]) in _by_type_rules(subset, "angle")
+    assert re.search(r"angle_coeff @angle:c3-c3-c3 ", subset)
+
+
+AMIDE_MONOMER_LT = """\
+import "gaff2.lt"
+AmideMonomer inherits GAFF2 {{
+  write("Data Atoms") {{
+    $atom:c1 $mol @atom:c3  0.0  0.0  0.0  0.0
+    $atom:c2 $mol @atom:c   0.0  1.5  0.0  0.0
+    $atom:o1 $mol @atom:o   0.0  2.2  1.0  0.0
+    $atom:n1 $mol @atom:ns  0.0  2.2 -1.0  0.0
+    $atom:h1 $mol @atom:hn  0.0  3.2 -1.0  0.0
+    $atom:h2 $mol @atom:hc  1.0  0.0  0.0  0.0
+  }}
+  write("Data Bond List") {{
+    $bond:b1 $atom:c1 $atom:c2
+    $bond:b2 $atom:c2 $atom:o1
+    $bond:b3 $atom:c2 $atom:n1
+    $bond:b4 $atom:n1 $atom:h1
+    $bond:b5 $atom:c1 $atom:h2
+  }}
+}}
+"""
+
+
+def test_subset_adds_parmchk2_equivalent_type_rules(tmp_path):
+    """
+    GAFF2's amide N-H type ns has no X-c-ns-X torsion; parmchk2 takes it
+    from the equivalent type n (X-c-n-X). The subset adds such copies
+    before the original rules, so the file's own ns rules still win.
+    """
+    monomer = tmp_path / "monomer.lt"
+    monomer.write_text(AMIDE_MONOMER_LT.format())
+    GAFFAnalyzer(str(tmp_path), str(EXTERN), "gaff2").create_gaff_subset(
+        monomer_files=[str(monomer)])
+    subset = (tmp_path / "gaff_subset.lt").read_text()
+    source = (FF_DIR / "gaff2.lt").read_text()
+
+    rules = _by_type_rules(subset, "dihedral")
+    names = [name for name, _ in rules]
+    copy = "X-c-ns-X_eq_X-c-n-X"
+    assert (copy, ["*", "c", "ns", "*"]) in rules
+    coeff = re.search(rf"dihedral_coeff @dihedral:{re.escape(copy)} (.*?)\s+#", subset)
+    source_coeff = re.search(r"dihedral_coeff @dihedral:X-c-n-X (.*?)\s+#", source)
+    assert coeff.group(1) == source_coeff.group(1)
+    # copies come before every rule of the file itself
+    first_original = min(i for i, n in enumerate(names) if "_eq_" not in n)
+    assert all("_eq_" in n for n in names[:first_original])
+    assert all("_eq_" not in n for n in names[first_original:])
+    # the file's own ns rules are kept (and, coming later, take precedence)
+    own = [r for r in _by_type_rules(source, "dihedral")
+           if "ns" in r[1] and set(r[1]) <= {"c3", "c", "o", "ns", "hn", "hc", "*"}]
+    assert own and all(r in rules for r in own)
+    assert ("X-X-ns-hn_eq_X-X-n-hn", ["*", "*", "ns", "hn"]) in \
+        _by_type_rules(subset, "improper")

@@ -95,6 +95,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to the SMARTS table. Charges stay Gasteiger and parameters still come
   from the bundled `.lt` files; types those files do not define are
   rejected. Checked against AmberTools 26.0.
+- **Warning for bonded terms without parameters** — after moltemplate,
+  the angles and dihedrals implied by the bonds are compared with
+  system.data, and any left out because the force field has no rule for
+  them are logged with their atom types (table force fields, organic
+  atoms only).
 - **GAFF typing tools and reference data** — `tools/generate_gaff_fdefn.py`
   generates the GAFF/GAFF2 SMARTS tables from the antechamber rules;
   `tools/make_gaff_reference.py` writes antechamber's types for 152
@@ -152,6 +157,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `nu`, `nv`, `nx`-`nz`, `n+`, `n5`-`n9`). Deliberate difference: water
   stays `ow`/`hw`. Molecules that were already typed right (e.g. PE)
   are unchanged.
+- **GAFF/GAFF2 builds left out angles and dihedrals between monomers**
+  (output change for every GAFF/GAFF2 polymer) — the parameter subset
+  kept only the angle/dihedral rules seen inside single monomer files, so
+  moltemplate silently created no term for combinations that only occur
+  across a monomer junction, and fell back to generic torsions where the
+  specific one was dropped. Examples: every backbone c3-c3-c3 angle of
+  PE was missing and its c3-c3-c3-c3 torsions used the generic
+  X-c3-c3-X term instead of GAFF's 3-term c3-c3-c3-c3 series; PEO lacked
+  all c3-os-c3 angles and the torsions around them; polybutadiene lacked
+  48 of 180 angles and 72 of 232 dihedrals. The subset now keeps every
+  rule whose atom types all occur in the system, which assigns exactly
+  the same parameters to every bond, angle, dihedral and improper as the
+  full `gaff.lt`/`gaff2.lt` (checked term by term for 8 polymers, both
+  force fields). The `pe_on_quartz_gaff` golden is re-recorded: one new
+  angle type (8 angles) and the specific c3/hc torsions; atoms, charges,
+  coordinates, bonds, and pair/bond coefficients are unchanged. Its
+  recorded energies were also stale (from `gaff2.lt` parameters) and are
+  recomputed.
+- **GAFF/GAFF2 types without parameters of their own** (output change
+  for systems with these types) — AmberTools gives types such as the
+  GAFF2 amide N-H (`ns`), ring sp3 carbons (`c5`, `c6`) and amine N
+  (`n7`, `n8`) their missing parameters with parmchk2, from an equivalent
+  type (`ns` -> `n`, `c6` -> `c3`, ...; the "EQUA" list of
+  `PARMCHK.DAT`). AutoPoly has no parmchk2 step, so these terms were
+  dropped: with GAFF2, nylon-6 lost all 48 amide torsions (of 434
+  dihedrals) and half its impropers, and poly(vinylcyclohexane) 504 of
+  630 dihedrals. The parameter subset now adds copies of the equivalent
+  type's rules ahead of the file's own rules, so parameters the file
+  defines for the type still win; these systems are now complete.
+- **LAMMPS rejected systems with unused improper rules** — when
+  system.data has no impropers, the hybrid `improper_style` was set to
+  `none` but the `improper_coeff` lines stayed in system.in.settings
+  ("Improper_coeff command before improper_style is defined"). They are
+  now commented out (same for bonds/angles/dihedrals).
 - **SMARTS typing dropped matches on long chains** (output change for
   chains of roughly 900+ atoms, all SMARTS force fields) — typing went
   through RDKit's feature factory, which stops at 1000 matches per
