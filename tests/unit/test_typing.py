@@ -216,8 +216,14 @@ class TestTyping:
         assert "poly_1 inherits OPLSAA {" in poly_lt
         assert "monomer[0] = new monomer_0_0le" in poly_lt
         assert "write('Data Bond List')" in poly_lt
-        # Deterministic placement: monomer 1 rotated 90 deg about x
-        assert ".rot(90.0000,1.0000,0.0000,0.0000)" in poly_lt
+        # monomer 1 carries the rotation/translation stored in geometry.json
+        placement = geom.data["chains"][0]["placements"][1]
+        angle = placement["rotation"]["angle_deg"]
+        ax, ay, az = placement["rotation"]["axis"]
+        x, y, z = placement["translation"]
+        assert (f"monomer[1] = new {placement['variant']}"
+                f".rot({angle:.4f},{ax:.4f},{ay:.4f},{az:.4f})"
+                f".move({x:.4f},{y:.4f},{z:.4f})") in poly_lt
 
     def test_molecule_typing(self, tmp_path):
         system = System(out=str(tmp_path / "out"))

@@ -341,6 +341,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only for flattened fragment conformers; the clearance-only criterion
   gave ~95 degree backbone angles for PMMA and made in-box regrowth fail
   in most attempts.
+- **Collinear and folded-back junctions between monomers** (output
+  change: stage-1 coordinates change for every linear polymer chain, MC
+  and deterministic) — monomer fragments were embedded after their `[*]`
+  dummies were removed, so connection atoms came out flattened and
+  nothing recorded where the cut bond pointed. Deterministic placement
+  then lined the monomers up along x with a fixed gap (C-C-C 151-180 deg
+  at every junction, 2.0 A junction bonds, 3.1 A C-N in nylon-6); MC
+  growth made the new monomer's connection axis collinear with the
+  junction bond (180 deg) and bent the previous one by a sampled
+  "deflection" (`mc_bond_angle_min/max`, not a bond angle; C-C-C down to
+  30 deg), with overlapping atoms. The `pe_on_quartz_gaff` golden had
+  `edihed` 1.9e25 and `eangle` 1017 kcal/mol; 3-chain DOP-10 builds of
+  PE, PS, PMMA, PEO and nylon-6 reached `edihed` 2.5e28 (GAFF) and
+  `evdwl` 4e13. Fragments are now embedded with every open valence capped
+  by a methyl group (8 ETKDG conformers, backbone torsions anti, keeping
+  the conformer whose copies join best); the cap directions are written
+  to `geometry.json` as `open_valence`. Both placement modes join
+  monomers across a bond of covalent length along these directions
+  (junction angles from the embedded geometry, ~tetrahedral for sp3) and
+  choose only the junction torsion: trans first (deterministic) or
+  uniform random (MC), with an atom-level van der Waals overlap test and
+  backtracking. With MC growth a vinyl-type monomer gets one 150 deg
+  backbone torsion, since an all-anti two-atom backbone keeps consecutive
+  junction bonds parallel (straight crankshaft chains). The same builds
+  now have every heavy-atom angle within 103.7-127.3 deg, no atom pair
+  (beyond 1-3) closer than 1.49 A and `run 0` `edihed` 5-403,
+  `eangle` 53-204 kcal/mol (GAFF and OPLS-AA); DOP-60 MC chains grow
+  without deterministic fallback. Also fixed:
+  `rotation_matrix_to_axis_angle` returned a coordinate axis for 180 deg
+  rotations, and the MC growth box is sized from the chain's maximum
+  reach (realistic chains left the old box). Ring topologies keep their
+  circular placement.
 - **Unclear cross-rule wording** in `ff_compatibility.md`.
 - **Spurious intra-slab nonbonded interactions** — built substrate
   slabs now emit their Si-O/O-H bond topology with zero-force-coefficient
