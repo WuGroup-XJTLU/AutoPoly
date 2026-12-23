@@ -153,10 +153,11 @@ class TestExplicitFullWorkflow:
         with tempfile.TemporaryDirectory() as tmp_dir:
             system = System(out=str(Path(tmp_dir) / "all_different"))
 
-            # Sequence where each monomer is unique
+            # Sequence where each monomer is unique (vinyl units: the two
+            # wildcards must sit on different atoms)
             sequence = (
                 ["CC[*]"]
-                + [f"[*]C({sub})[*]" for sub in
+                + [f"[*]CC({sub})[*]" for sub in
                    ["F", "Cl", "Br", "I", "C", "CC", "CCC", "CCCC"]]
                 + ["[*]CC"]
             )

@@ -72,6 +72,18 @@ class TestPolymerInitialization:
         with pytest.raises(ValidationError, match="sequence cannot be empty"):
             Polymer(chain_num=1, sequence=None)
 
+    @pytest.mark.parametrize("middle", [
+        "[*]C[*]", "[*]C([*])(C)C", "[*][Si]([*])(C)C"])
+    def test_wildcards_on_one_atom_are_rejected(self, middle):
+        """The chain builder marks each junction atom with one map number."""
+        with pytest.raises(ValidationError,
+                           match="both wildcards on the same atom"):
+            Polymer(chain_num=1, sequence=["C[*]", middle, middle, "[*]C"])
+
+    def test_wildcards_on_neighbouring_atoms_are_accepted(self):
+        poly = Polymer(chain_num=1, sequence=["C[*]", "[*]C(C)(C)C[*]", "[*]C"])
+        assert poly.dop == 3
+
 
 class TestPolymerSequence:
     """Test polymer sequence generation."""

@@ -51,6 +51,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   terms are reported as missing (see Changed) instead of silently taking
   unrelated parameters.
 
+- **Repeat units with both `[*]` on one atom failed deep in stage 1**
+  (`[*]C[*]`, `[*][Si]([*])(C)C`: "Could not find atoms for map numbers
+  100, 101") — the chain builder marks each junction atom with a single
+  map number, so one atom cannot carry both junctions. `Polymer` now
+  rejects such a middle monomer with a `ValidationError` that says to
+  write two repeat units as one (`[*]CC[*]` for `[*]C[*]`).
 - **Regrown chains had nearly linear junctions at one-bond connection
   atoms** (output change for `nanocomposite_mc` chains that are regrown in
   the box, and for chains grafted to nanoparticles) — in-box regrowth

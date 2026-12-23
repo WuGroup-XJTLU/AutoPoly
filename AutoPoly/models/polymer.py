@@ -24,6 +24,18 @@ from ..core.conf import MAX_DOP, MAX_SEQUENCE_LENGTH, MAX_UNIQUE_MONOMERS
 from ..core.validation import validate_smiles
 
 
+def _wildcards_share_an_atom(smiles: str) -> bool:
+    """Whether the [*] atoms of a monomer SMILES are bonded to one atom."""
+    from rdkit import Chem
+
+    mol = Chem.MolFromSmiles(smiles)
+    if mol is None:
+        return False  # reported by validate_smiles
+    anchors = [nb.GetIdx() for atom in mol.GetAtoms()
+               if atom.GetAtomicNum() == 0 for nb in atom.GetNeighbors()]
+    return len(anchors) != len(set(anchors))
+
+
 class Polymer:
     """
     Polymer class for defining polymer structures and properties.
@@ -151,7 +163,8 @@ class Polymer:
 
         Rules:
         - First monomer: Exactly 1 wildcard (right side connection)
-        - Middle monomers: Exactly 2 wildcards (left and right connections)
+        - Middle monomers: Exactly 2 wildcards (left and right connections),
+          on different atoms
         - Last monomer: Exactly 1 wildcard (left side connection)
         - Single monomer (DOP=1): Zero wildcards (complete molecule)
 
@@ -192,6 +205,16 @@ class Polymer:
                     raise ValidationError(
                         f"Middle monomer at position {i} must have exactly 2 wildcards, "
                         f"got {wildcard_count} in '{smiles}'"
+                    )
+                if _wildcards_share_an_atom(smiles):
+                    raise ValidationError(
+                        f"Middle monomer at position {i} ('{smiles}') has both "
+                        f"wildcards on the same atom. AutoPoly needs the left "
+                        f"and right connections on different atoms: write two "
+                        f"repeat units as one (e.g. '[*]CC[*]' for '[*]C[*]', "
+                        f"'[*][Si](C)(C)[Si](C)(C)[*]' for "
+                        f"'[*][Si]([*])(C)C'), with half the number of "
+                        f"middle monomers."
                     )
 
     def set_merSet(self, merSet: Union[List[str], str]) -> None:
