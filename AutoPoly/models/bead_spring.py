@@ -22,6 +22,7 @@ import numpy as np
 from ..core.logger import setup_logger
 from ..mc.collision import CollisionDetector, ObstacleCollisionDetector
 from .architectures import BeadArchitecture, linear as _linear_arch, ring as _ring_arch
+from .bead_rng import make_source, rng, with_own_source
 
 logger = setup_logger()
 
@@ -470,7 +471,7 @@ def metropolis_accept(delta_E: float, temperature: float = 1.0) -> bool:
     """
     if delta_E <= 0:
         return True
-    return np.random.random() < np.exp(-delta_E / temperature)
+    return rng().random() < np.exp(-delta_E / temperature)
 
 
 def _apply_pbc(position: np.ndarray, box_size: float) -> np.ndarray:
@@ -512,8 +513,8 @@ def _random_rotation_matrix(max_angle: float) -> np.ndarray:
         3x3 rotation matrix.
     """
     # Random axis (uniform on sphere)
-    theta = np.random.uniform(0, np.pi)
-    phi = np.random.uniform(0, 2 * np.pi)
+    theta = rng().uniform(0, np.pi)
+    phi = rng().uniform(0, 2 * np.pi)
     axis = np.array([
         np.sin(theta) * np.cos(phi),
         np.sin(theta) * np.sin(phi),
@@ -521,7 +522,7 @@ def _random_rotation_matrix(max_angle: float) -> np.ndarray:
     ])
 
     # Random angle
-    angle = np.random.uniform(-max_angle, max_angle)
+    angle = rng().uniform(-max_angle, max_angle)
 
     return _rotation_matrix_around_axis(axis, angle)
 
@@ -550,14 +551,14 @@ def mc_single_bead_displacement(
     """
     if isinstance(positions, np.ndarray):
         new_positions = positions.copy()
-        delta = np.random.uniform(-max_disp, max_disp, 3)
+        delta = rng().uniform(-max_disp, max_disp, 3)
         new_positions[bead_idx] = new_positions[bead_idx] + delta
         if box_size is not None:
             new_positions[bead_idx] = _apply_pbc(new_positions[bead_idx], box_size)
         return new_positions, True
     else:
         new_positions = [p.copy() for p in positions]
-        delta = np.random.uniform(-max_disp, max_disp, 3)
+        delta = rng().uniform(-max_disp, max_disp, 3)
         new_positions[bead_idx] = new_positions[bead_idx] + delta
         if box_size is not None:
             new_positions[bead_idx] = _apply_pbc(new_positions[bead_idx], box_size)
@@ -593,8 +594,8 @@ def mc_crankshaft_move(
         return positions, False
 
     # Select two beads i, j with at least one bead between them
-    i_local = np.random.randint(0, chain_length - 3)
-    j_local = np.random.randint(i_local + 3, chain_length)
+    i_local = rng().randint(0, chain_length - 3)
+    j_local = rng().randint(i_local + 3, chain_length)
 
     i = chain_start + i_local
     j = chain_start + j_local
@@ -616,7 +617,7 @@ def mc_crankshaft_move(
         return positions, False
 
     # Random rotation angle
-    angle = np.random.uniform(-max_angle, max_angle)
+    angle = rng().uniform(-max_angle, max_angle)
     R = _rotation_matrix_around_axis(axis, angle)
 
     # Rotate beads between i and j (exclusive of endpoints)
@@ -658,7 +659,7 @@ def mc_pivot_move(
         return positions, False
 
     # Select pivot (not the last bead)
-    pivot_local = np.random.randint(0, chain_length - 1)
+    pivot_local = rng().randint(0, chain_length - 1)
     pivot_idx = chain_start + pivot_local
 
     is_numpy = isinstance(positions, np.ndarray)
@@ -719,7 +720,7 @@ def mc_reptation_move(
         new_positions = [p.copy() for p in positions]
 
     # Randomly choose direction
-    forward = np.random.random() < 0.5
+    forward = rng().random() < 0.5
 
     if forward:
         # Move bead from tail (chain_start) to head (chain_end-1)
@@ -730,7 +731,7 @@ def mc_reptation_move(
             new_positions[k] = positions[k + 1].copy()
 
         # Generate new position at head
-        random_dir = np.random.randn(3)
+        random_dir = rng().randn(3)
         random_dir = random_dir / np.linalg.norm(random_dir)
         new_positions[chain_end - 1] = head_pos + bond_length * random_dir
 
@@ -743,7 +744,7 @@ def mc_reptation_move(
             new_positions[k] = positions[k - 1].copy()
 
         # Generate new position at tail
-        random_dir = np.random.randn(3)
+        random_dir = rng().randn(3)
         random_dir = random_dir / np.linalg.norm(random_dir)
         new_positions[chain_start] = tail_pos + bond_length * random_dir
 
@@ -791,7 +792,7 @@ def mc_tree_pivot_move(
         new_positions = positions.copy()
 
     pivot_pos = np.array(positions[pivot_idx], dtype=float)
-    angle = np.random.uniform(-max_angle, max_angle)
+    angle = rng().uniform(-max_angle, max_angle)
     R = _random_rotation_matrix(angle)
 
     for idx in subtree_indices:
@@ -830,8 +831,8 @@ def mc_segment_crankshaft_move(
     if len(segment) < 4:
         return positions, False
 
-    a = np.random.randint(0, len(segment) - 3)
-    b = np.random.randint(a + 3, len(segment))
+    a = rng().randint(0, len(segment) - 3)
+    b = rng().randint(a + 3, len(segment))
 
     i = segment[a]
     j = segment[b]
@@ -849,7 +850,7 @@ def mc_segment_crankshaft_move(
     if np.linalg.norm(axis) < 1e-10:
         return positions, False
 
-    angle = np.random.uniform(-max_angle, max_angle)
+    angle = rng().uniform(-max_angle, max_angle)
     R = _rotation_matrix_around_axis(axis, angle)
 
     for k in range(a + 1, b):
@@ -993,7 +994,7 @@ def place_chains_in_box(
         placed = False
         for attempt in range(max_attempts):
             # Random position in box
-            new_com = np.random.uniform(-box_size/2, box_size/2, 3)
+            new_com = rng().uniform(-box_size/2, box_size/2, 3)
 
             # Check separation from existing chains
             too_close = False
@@ -1029,7 +1030,7 @@ def place_chains_in_box(
                 f"Could not place chain {chain_idx} with min_separation={min_separation}. "
                 "Placing without separation constraint."
             )
-            new_com = np.random.uniform(-box_size/2, box_size/2, 3)
+            new_com = rng().uniform(-box_size/2, box_size/2, 3)
             R = _random_rotation_matrix(np.pi)
 
             start_idx = len(all_positions)
@@ -1074,7 +1075,7 @@ def mc_chain_translation(
     else:
         new_positions = [p.copy() for p in positions]
 
-    delta = np.random.uniform(-max_disp, max_disp, 3)
+    delta = rng().uniform(-max_disp, max_disp, 3)
 
     for k in range(start, end):
         new_positions[k] = new_positions[k] + delta
@@ -1237,6 +1238,10 @@ def saw_grow_chain(
     positions = [start_position.copy()]
     backtrack_count = 0
     backtrack_depth = 1  # Current backtrack depth (exponential increase)
+    # furthest bead that could not be placed: the depth grows until the
+    # chain gets past it (resetting it on the first re-placed bead only
+    # ever re-drew the last bead, so a stuck chain never recovered)
+    stuck_at = 0
 
     # Add first bead to collision detector
     collision_detector.add_monomer(
@@ -1269,7 +1274,7 @@ def saw_grow_chain(
 
         # Shuffle trials for randomness
         if len(trial_positions) > 0:
-            np.random.shuffle(trial_positions)
+            rng().shuffle(trial_positions)
 
         # Find valid position
         valid_position = None
@@ -1292,6 +1297,13 @@ def saw_grow_chain(
                 dist_to_first = np.linalg.norm(trial_pos - positions[0])
                 if abs(dist_to_first - bond_length) > config.ring_closure_tolerance:
                     continue
+            elif topology == "ring":
+                # stay within reach of the first bead: n_beads - bead_idx
+                # bonds remain to close the ring (see closure_reach)
+                dist_to_first = np.linalg.norm(trial_pos - positions[0])
+                if dist_to_first > ((n_beads - bead_idx) * bond_length
+                                    + config.ring_closure_tolerance):
+                    continue
 
             valid_position = trial_pos
             break
@@ -1304,10 +1316,12 @@ def saw_grow_chain(
                 valid_position,
                 config.collision_sigma / 2
             )
+            if bead_idx >= stuck_at:
+                backtrack_depth = 1  # past the point where it got stuck
             bead_idx += 1
-            backtrack_depth = 1  # Reset backtrack depth on success
         else:
             # Backtrack
+            stuck_at = max(stuck_at, bead_idx)
             if backtrack_count >= config.max_total_backtracks:
                 # Failed - remove all beads we added from detector
                 for i in range(len(positions)):
@@ -1378,7 +1392,7 @@ def saw_generate_multi_chain(
         for attempt in range(max_start_attempts):
             # Random position within box (with margin)
             margin = config.collision_sigma * 2
-            start_pos = np.random.uniform(
+            start_pos = rng().uniform(
                 -half_box + margin,
                 half_box - margin,
                 3
@@ -1445,6 +1459,56 @@ def saw_generate_multi_chain(
 # =============================================================================
 
 
+def closure_reach(
+    architecture: BeadArchitecture,
+) -> Dict[int, List[Tuple[int, int]]]:
+    """
+    Reachability constraints that let the cycles of an architecture close.
+
+    Beads are placed in the DFS growth order, so a ring grows as one arc
+    whose last bead must land a bond away from the first.  Nothing in a
+    random walk keeps the arc within reach of it, and when the arc has
+    wandered off, closing fails and backtracking rarely undoes it (per
+    attempt, half of 8-bead rings and 89% of 20-bead rings failed).  So
+    each bead must stay within
+    reach of every placed bead it is still connected to through unplaced
+    beads: with L bonds on the shortest such path, the distance may not
+    exceed L bond lengths (plus ``ring_closure_tolerance``, which the last
+    bond may stretch).
+
+    Returns:
+        {bead: [(placed bead, bonds on the path), ...]} for the beads that
+        have such constraints (none for trees).  The direct bonds of a
+        bead (parent, closing partners) are left out: they are enforced
+        exactly.
+    """
+    order, _, closing_edges = architecture.growth_order(root=0)
+    if not closing_edges:
+        return {}
+    adj = architecture.adjacency()
+    step_of = {bead: step for step, bead in enumerate(order)}
+    reach: Dict[int, List[Tuple[int, int]]] = {}
+    for step, bead in enumerate(order):
+        # BFS from the bead through the beads placed after it
+        depth = {bead: 0}
+        queue = deque([bead])
+        targets: Dict[int, int] = {}
+        while queue:
+            u = queue.popleft()
+            for w in adj[u]:
+                if step_of[w] > step:
+                    if w not in depth:
+                        depth[w] = depth[u] + 1
+                        queue.append(w)
+                elif step_of[w] < step and u != bead:
+                    n_bonds = depth[u] + 1
+                    if n_bonds < targets.get(w, n_bonds + 1):
+                        targets[w] = n_bonds
+        if targets:
+            reach[bead] = sorted(targets.items())
+    return reach
+
+
 def saw_grow_graph(
     architecture: BeadArchitecture,
     bond_length: float,
@@ -1452,6 +1516,7 @@ def saw_grow_graph(
     collision_detector: CollisionDetector,
     config: SAWConfig,
     chain_id_offset: int = 0,
+    reach: Optional[Dict[int, List[Tuple[int, int]]]] = None,
 ) -> Tuple[Optional[List[np.ndarray]], int]:
     """
     Grow a single chain of arbitrary architecture using SAW with backtracking.
@@ -1459,7 +1524,8 @@ def saw_grow_graph(
     Beads are placed along the spanning-tree growth order of the architecture
     (BFS from bead 0): each bead is placed at ``bond_length`` from its
     already-placed parent. Cycle-closing edges (e.g. the ring closure) are
-    enforced as distance constraints when the second endpoint is placed.
+    enforced as distance constraints when the second endpoint is placed,
+    and the beads before it stay within reach (see :func:`closure_reach`).
 
     Parameters:
         architecture: BeadArchitecture defining bead connectivity.
@@ -1468,6 +1534,8 @@ def saw_grow_graph(
         collision_detector: CollisionDetector for checking overlaps.
         config: SAWConfig with algorithm parameters.
         chain_id_offset: Offset for bead IDs in collision detector.
+        reach: ``closure_reach(architecture)``, if already computed (it is
+            the same for every chain of an architecture).
 
     Returns:
         Tuple of (positions, backtracks_used); positions is None if failed.
@@ -1476,6 +1544,8 @@ def saw_grow_graph(
     n_beads = architecture.n_beads
     if n_beads < 1:
         return [], 0
+    if reach is None:
+        reach = closure_reach(architecture)
 
     order, parents, closing_edges = architecture.growth_order(root=0)
 
@@ -1490,6 +1560,7 @@ def saw_grow_graph(
     placed: List[int] = [0]  # placement stack in growth order
     backtrack_count = 0
     backtrack_depth = 1
+    stuck_at = 0  # furthest step that failed (see saw_grow_chain)
 
     collision_detector.add_monomer(
         chain_id_offset, start_position, config.collision_sigma / 2
@@ -1521,7 +1592,7 @@ def saw_grow_graph(
             config.bond_angle_max,
         )
         if len(trial_positions) > 0:
-            np.random.shuffle(trial_positions)
+            rng().shuffle(trial_positions)
 
         valid_position = None
         exclude_set = {chain_id_offset + parent}
@@ -1540,6 +1611,14 @@ def saw_grow_graph(
                 if abs(dist - bond_length) > config.ring_closure_tolerance:
                     closure_ok = False
                     break
+            # ... and keep the cycles this bead is on closable
+            if closure_ok:
+                for nbr, n_bonds in reach.get(bead, ()):
+                    dist = np.linalg.norm(trial_pos - positions[nbr])
+                    if dist > (n_bonds * bond_length
+                               + config.ring_closure_tolerance):
+                        closure_ok = False
+                        break
             if closure_ok:
                 valid_position = trial_pos
                 break
@@ -1550,10 +1629,12 @@ def saw_grow_graph(
             collision_detector.add_monomer(
                 chain_id_offset + bead, valid_position, config.collision_sigma / 2
             )
+            if step >= stuck_at:
+                backtrack_depth = 1
             step += 1
-            backtrack_depth = 1
         else:
             # Backtrack: remove the most recently placed beads (growth order)
+            stuck_at = max(stuck_at, step)
             if backtrack_count >= config.max_total_backtracks or len(placed) <= 1:
                 for b in placed:
                     collision_detector.remove_monomer(chain_id_offset + b)
@@ -1622,6 +1703,7 @@ def saw_generate_graphs(
     chain_indices: List[Tuple[int, int]] = []
     total_backtracks = 0
     chains_completed = 0
+    reach_of: Dict[int, Dict[int, List[Tuple[int, int]]]] = {}
 
     for chain_idx, architecture in enumerate(architectures):
         chain_offset = len(all_positions)
@@ -1630,7 +1712,7 @@ def saw_generate_graphs(
         start_found = False
         for attempt in range(max_start_attempts):
             margin = config.collision_sigma * 2
-            start_pos = np.random.uniform(-half_box + margin, half_box - margin, 3)
+            start_pos = rng().uniform(-half_box + margin, half_box - margin, 3)
             if not collision_detector.check_collision(
                 start_pos,
                 config.collision_sigma / 2,
@@ -1650,6 +1732,9 @@ def saw_generate_graphs(
                 "failure_reason": "start_position",
             }
 
+        key = id(architecture)
+        if key not in reach_of:
+            reach_of[key] = closure_reach(architecture)
         chain_positions, backtracks = saw_grow_graph(
             architecture,
             bond_length,
@@ -1657,6 +1742,7 @@ def saw_generate_graphs(
             collision_detector,
             config,
             chain_offset,
+            reach=reach_of[key],
         )
 
         total_backtracks += backtracks
@@ -1811,14 +1897,14 @@ def mc_equilibrate(
     # MC loop
     for step in range(n_steps):
         # Select move type using searchsorted for efficiency
-        r = np.random.random()
+        r = rng().random()
         move_idx = np.searchsorted(cum_probs, r)
         move_type = moves[move_idx]
 
         move_attempts[move_type] += 1
 
         # Select a chain for moves that operate on chains
-        chain_idx = np.random.randint(len(chain_indices))
+        chain_idx = rng().randint(len(chain_indices))
         start, end = chain_indices[chain_idx]
 
         # Perform move and compute energy change
@@ -1826,7 +1912,7 @@ def mc_equilibrate(
 
         if move_type == "displacement":
             # Single bead displacement - use LOCAL energy update (O(N) instead of O(N²))
-            bead_idx = np.random.randint(start, end)
+            bead_idx = rng().randint(start, end)
 
             # Store old position
             old_pos = current_positions[bead_idx].copy()
@@ -1842,7 +1928,7 @@ def mc_equilibrate(
             )
 
             # Apply displacement in-place
-            delta = np.random.uniform(-max_displacement, max_displacement, 3)
+            delta = rng().uniform(-max_displacement, max_displacement, 3)
             current_positions[bead_idx] = old_pos + delta
             if box_size is not None:
                 current_positions[bead_idx] = _apply_pbc(current_positions[bead_idx], box_size)
@@ -1878,7 +1964,7 @@ def mc_equilibrate(
                 if branched:
                     segments = graph.get("segments", [])
                     if segments:
-                        segment = segments[np.random.randint(len(segments))]
+                        segment = segments[rng().randint(len(segments))]
                         new_positions, is_valid = mc_segment_crankshaft_move(
                             current_positions, segment, max_angle, box_size
                         )
@@ -1891,7 +1977,7 @@ def mc_equilibrate(
                 if branched:
                     pivot_edges = graph.get("pivot_edges", [])
                     if pivot_edges:
-                        u, v = pivot_edges[np.random.randint(len(pivot_edges))]
+                        u, v = pivot_edges[rng().randint(len(pivot_edges))]
                         adjacency = graph["adjacency"]
                         subtree_v = _subtree_excluding(adjacency, u, v)
                         subtree_u = _subtree_excluding(adjacency, v, u)
@@ -2213,6 +2299,8 @@ class BeadSpringPolymer:
         # MC equilibration (legacy, use generation_method="mc" instead)
         equilibrate: bool = False,
         mc_config: Optional[MCConfig] = None,
+        # Reproducibility
+        seed: Optional[int] = None,
     ) -> None:
         """
         Initialize bead-spring polymer generator.
@@ -2263,6 +2351,11 @@ class BeadSpringPolymer:
                   (lightweight; better for very large melts).
             equilibrate: Whether to run MC equilibration (legacy, use generation_method="mc").
             mc_config: Monte Carlo configuration. Uses defaults if None.
+            seed: Seed of the model's own random generator: the
+                configurations (SAW, geometric, MC) are then reproducible
+                regardless of other code using numpy's global RNG, which is
+                left untouched. None (default) draws from numpy's global
+                RNG, so ``np.random.seed`` controls them as before.
 
         Raises:
             ValueError: If parameters are invalid.
@@ -2360,6 +2453,10 @@ class BeadSpringPolymer:
         # MC equilibration parameters (legacy support)
         self._equilibrate = equilibrate
         self._mc_config = mc_config
+
+        # Own random source (None: numpy's global RNG); see models.bead_rng
+        self.seed = seed
+        self._rng = make_source(seed)
 
         # If equilibrate=True is set, use mc generation method
         if equilibrate and generation_method == "geometric":
@@ -2567,7 +2664,7 @@ class BeadSpringPolymer:
                 pos_map = {0: np.zeros(3)}
                 for bead in order[1:]:
                     parent = parents[bead]
-                    direction = np.random.normal(size=3)
+                    direction = rng().normal(size=3)
                     direction /= np.linalg.norm(direction)
                     pos_map[bead] = pos_map[parent] + direction * self.bond_length
                 chain_pos = [pos_map[i] for i in range(n_beads)]
@@ -2633,6 +2730,7 @@ class BeadSpringPolymer:
             for i, j in self._bonds_local:
                 self._bonds.append((start + i, start + j))
 
+    @with_own_source
     def equilibrate(self, mc_config: Optional[MCConfig] = None) -> None:
         """
         Pre-equilibrate the polymer configuration using Monte Carlo moves.
@@ -2687,6 +2785,7 @@ class BeadSpringPolymer:
 
         logger.info(f"MC equilibration complete. Acceptance rates: {acceptance_stats}")
 
+    @with_own_source
     def saw_generate(self, saw_config: Optional[SAWConfig] = None) -> bool:
         """
         Generate configuration using Self-Avoiding Random Walk.
@@ -2766,6 +2865,7 @@ class BeadSpringPolymer:
         )
         return True
 
+    @with_own_source
     def generate(
         self,
         backend: Optional[str] = None,
@@ -2792,6 +2892,7 @@ class BeadSpringPolymer:
         else:
             self.generate_data_file()
 
+    @with_own_source
     def generate_data_file(self) -> None:
         """Generate LAMMPS data file for bead-spring polymer (direct backend)."""
         n_beads = self.n_beads
@@ -2899,6 +3000,7 @@ class BeadSpringPolymer:
         self._generate_input_script()
         logger.info(f"Generated bead-spring polymer files in {self.path}")
 
+    @with_own_source
     def generate_moltemplate(self, run_moltemplate: bool = True) -> Path:
         """
         Generate moltemplate .lt files (and optionally run moltemplate) for
@@ -3027,6 +3129,7 @@ class BeadSpringPolymer:
         topology: str = "linear",
         density: float = 0.74,
         generation_method: str = "saw",
+        seed: Optional[int] = None,
     ) -> "BeadSpringPolymer":
         """
         Create a Kremer-Grest bead-spring polymer with standard parameters.
@@ -3050,6 +3153,8 @@ class BeadSpringPolymer:
                 initial placement (will compress to ~0.85-0.90 during NPT).
             generation_method: Method for generating initial configurations
                 ("geometric", "saw", or "mc").
+            seed: Seed of the model's own random generator (see
+                ``BeadSpringPolymer``); None uses numpy's global RNG.
 
         Returns:
             BeadSpringPolymer instance configured for Kremer-Grest model.
@@ -3092,4 +3197,5 @@ class BeadSpringPolymer:
             pair_style="wca",  # WCA purely repulsive for KG melts
             density=density,
             generation_method=generation_method,
+            seed=seed,
         )

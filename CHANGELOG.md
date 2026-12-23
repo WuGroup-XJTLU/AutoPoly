@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the force-field file (their rules also override the force field's for
   the same atom types). See "Missing bonded parameters" in
   `docs/guides/force-fields.md`.
+- **`seed=` for bead-spring models** (`BeadSpringPolymer`,
+  `BeadSpringPolymer.kremer_grest`, `BeadSpringSystem`): the SAW,
+  geometric and MC configurations and the CG filler placement draw from
+  the model's own random generator, so a seeded build is reproducible
+  without touching numpy's global RNG. Without `seed`, `np.random.seed`
+  controls them as before.
 
 ### Changed
 
@@ -51,6 +57,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   terms are reported as missing (see Changed) instead of silently taking
   unrelated parameters.
 
+- **Bead-spring rings and tadpoles usually failed to close and fell back
+  to overlapping geometric placement** (output change for bead-spring SAW
+  configurations of rings and other cyclic architectures, and of any
+  chain whose growth had to backtrack) — the growing arc of a cycle was a
+  free random walk, so its last bead was often out of reach of the bead
+  it had to bond to, and backtracking reset its depth after every placed
+  bead, so it only ever re-drew the last bead. Per attempt (200 seeds),
+  an 8-bead ring closed in 52% of the attempts, a 20-bead ring in 11%, a
+  60-bead ring in 3%, and 20 rings of 20 beads in a 12 sigma box or 5
+  tadpoles of 40+10 beads never; after the retries, `generate()` logged
+  "SAW failed, falling back to geometric placement" and wrote a
+  configuration with overlaps. Ring growth now keeps each bead within
+  reach of the closure (at most as many bond lengths as bonds remain),
+  and the backtracking depth keeps growing until the chain gets past the
+  bead that failed: all these cases close in 198-200 of 200 attempts, in
+  0.002-0.7 s instead of 0.4-1.6 s. Dense linear melts also succeed more
+  often (30 chains of 50 beads at 0.7 beads/sigma^3: 13/20 -> 19/20
+  attempts, 3x faster). This also fixes the intermittently failing
+  tadpole test.
 - **Repeat units with both `[*]` on one atom failed deep in stage 1**
   (`[*]C[*]`, `[*][Si]([*])(C)C`: "Could not find atoms for map numbers
   100, 101") — the chain builder marks each junction atom with a single

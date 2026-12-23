@@ -37,6 +37,8 @@ from typing import Dict, List, Sequence
 
 import numpy as np
 
+from ..models.bead_rng import rng
+
 STRUCTURES = ("fcc", "shell")
 MOTIONS = ("rigid", "frozen")
 
@@ -122,9 +124,9 @@ def sphere_shell(radius: float, spacing: float) -> np.ndarray:
 
 
 def _random_rotation() -> np.ndarray:
-    """Uniform random rotation from numpy's global RNG (the bead-spring
-    generators are seeded through np.random.seed)."""
-    q = np.random.normal(size=4)
+    """Uniform random rotation from the bead-spring random source
+    (models.bead_rng: the model's seed, else numpy's global RNG)."""
+    q = rng().normal(size=4)
     q /= np.linalg.norm(q)
     w, x, y, z = q
     return np.array([
@@ -167,7 +169,7 @@ def place_fillers(fillers: Sequence[CGFiller], box_size: float,
                 "smaller radius")
         for k in range(spec.count):
             for _ in range(max_attempts):
-                c = np.random.uniform(-box_size / 2, box_size / 2, 3)
+                c = rng().uniform(-box_size / 2, box_size / 2, 3)
                 ok = True
                 for other in placed:
                     d = c - other.center

@@ -12,6 +12,7 @@ from pathlib import Path
 from AutoPoly.models.bead_spring import (
     BeadSpringPolymer, BeadType, AngleType, MCConfig, SAWConfig,
     mc_tree_pivot_move, mc_segment_crankshaft_move, build_chain_graph,
+    closure_reach, saw_generate_graphs, saw_generate_multi_chain,
 )
 from AutoPoly.models.bead_spring_system import BeadSpringSystem
 from AutoPoly.models import architectures as arch
@@ -239,13 +240,90 @@ class TestGraphSAW:
         bsp = BeadSpringPolymer(
             name="t", system=mock_system, n_chains=1,
             bead_types=[A, B], architecture=td,
-            generation_method="saw", box_size=10.0,
+            generation_method="saw", box_size=10.0, seed=9,
         )
         assert bsp.saw_generate()
         pos = np.array(bsp._positions)
         # Ring closure bond (7, 0) must be satisfied
         dist = np.linalg.norm(pos[7] - pos[0])
         assert dist == pytest.approx(1.0, abs=0.25)
+
+
+    def test_ring_beads_stay_within_reach_of_the_closure(self):
+        """Bead k of an 8-ring is 8-k bonds (via unplaced beads) from bead 0."""
+        reach = closure_reach(arch.tadpole([("A", 8)], [("B", 3)]))
+        assert reach == {k: [(0, 8 - k)] for k in range(1, 7)}
+        assert closure_reach(arch.star(center="A", arms=[("B", 4)] * 3)) == {}
+
+    @pytest.mark.parametrize("make", [
+        lambda: ("graph", arch.tadpole([("A", 8)], [("B", 3)]), 1, 10.0),
+        lambda: ("graph", arch.tadpole([("A", 20)], [("B", 5)]), 1, 15.0),
+        lambda: ("ring", 20, 1, 15.0),
+        lambda: ("ring", 20, 10, 12.0),
+    ])
+    def test_cycles_close_on_the_first_attempt(self, make):
+        """
+        Ring closure used to fail in half (8-bead tadpole) to 89% (20-bead
+        ring) of the attempts (a box of 20 such rings never closed): nothing
+        kept the arc within reach of the bead it closes on, and backtracking
+        only ever re-drew the last bead.
+        """
+        kind, shape, n_chains, box = make()
+        for seed in range(20):
+            np.random.seed(seed)
+            if kind == "graph":
+                _, _, stats = saw_generate_graphs([shape] * n_chains, 1.0, box,
+                                                  SAWConfig())
+            else:
+                _, _, stats = saw_generate_multi_chain(
+                    n_chains=n_chains, n_beads_per_chain=shape, bond_length=1.0,
+                    box_size=box, config=SAWConfig(), topology="ring")
+            assert stats["success"], (seed, stats)
+
+
+class TestSeed:
+    """``seed=``: reproducible without touching numpy's global RNG."""
+
+    def _polymer(self, system, seed):
+        return BeadSpringPolymer(
+            name="t", system=system, n_chains=4,
+            bead_types=[A, B], architecture=arch.tadpole([("A", 8)], [("B", 3)]),
+            box_size=12.0, seed=seed,
+        )
+
+    def test_same_seed_same_configuration(self, mock_system):
+        np.random.seed(1)
+        first = self._polymer(mock_system, seed=5)
+        assert first.saw_generate()
+        np.random.seed(2)
+        second = self._polymer(mock_system, seed=5)
+        assert second.saw_generate()
+        assert np.array_equal(np.array(first._positions),
+                              np.array(second._positions))
+        other = self._polymer(mock_system, seed=6)
+        assert other.saw_generate()
+        assert not np.array_equal(np.array(first._positions),
+                                  np.array(other._positions))
+
+    def test_global_rng_is_left_alone(self, mock_system):
+        np.random.seed(3)
+        expected = np.random.random(3)
+        np.random.seed(3)
+        assert self._polymer(mock_system, seed=5).saw_generate()
+        assert np.array_equal(np.random.random(3), expected)
+
+    def test_system_seed(self, mock_system):
+        def positions(seed):
+            bss = BeadSpringSystem(name="m", system=mock_system,
+                                   bead_types=[A, B], box_size=12.0, seed=seed)
+            bss.add_species(arch.ring([("A", 10)]), 3)
+            bss.add_species(arch.linear([("B", 6)]), 2)
+            assert bss.saw_generate()
+            return np.array(bss._positions)
+        np.random.seed(1)
+        first = positions(4)
+        np.random.seed(2)
+        assert np.array_equal(first, positions(4))
 
 
 # =============================================================================
