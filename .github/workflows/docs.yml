@@ -2,7 +2,7 @@ name: Docs
 
 on:
   push:
-    branches: [v1.0, v2.0, main]
+    branches: [ main ]
     paths:
       - "docs/**"
       - "mkdocs.yml"
