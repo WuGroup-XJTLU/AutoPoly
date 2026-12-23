@@ -82,6 +82,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   map number, so one atom cannot carry both junctions. `Polymer` now
   rejects such a middle monomer with a `ValidationError` that says to
   write two repeat units as one (`[*]CC[*]` for `[*]C[*]`).
+- **`mc_random` crashed with numpy's `ValueError: high - low < 0`** when
+  a chain's bounding sphere was larger than half the box (e.g. 10 PE
+  30-mers at 0.3 g/cm^3); it now stops with a `ValidationError` naming
+  the unit, its radius and the box side.
 - **Regrown chains had nearly linear junctions at one-bond connection
   atoms** (output change for `nanocomposite_mc` chains that are regrown in
   the box, and for chains grafted to nanoparticles) — in-box regrowth

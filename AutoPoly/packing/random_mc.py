@@ -122,6 +122,20 @@ class RandomMCStrategy(PlacementStrategy):
             box_bounds = symmetric_bounds(box_size)
             half_box = box_size / 2.0
 
+        # each instance's whole bounding sphere must fit inside the box
+        # (rng.uniform(r - L/2, L/2 - r) fails with "high < low" otherwise)
+        for unit in ctx.units.units:
+            if unit.radius > half_box:
+                raise ValidationError(
+                    f"{unit.id}: its bounding sphere (radius "
+                    f"{unit.radius:.1f} A) does not fit in the box (side "
+                    f"{2 * half_box:.1f} A): mc_random keeps the whole "
+                    "sphere of each instance inside the box and apart from "
+                    "the others. Use a larger box (lower density), or "
+                    "coiled chains (GeometryConfig(use_mc_chain_growth="
+                    "True))."
+                )
+
         cell_size = max(5.0, box_size / 20)
         collision_detector = CollisionDetector(box_bounds, cell_size)
         placer = MolecularPlacementMC(

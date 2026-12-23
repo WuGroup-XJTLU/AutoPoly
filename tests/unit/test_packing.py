@@ -191,6 +191,16 @@ class TestRandomMCStrategy:
         result = get_strategy("mc_random").place(ctx)
         assert result.box_bounds[0] == (-100.0, 100.0)
 
+    def test_chain_larger_than_the_box_is_an_error(self):
+        """Used to fail with numpy's "high - low < 0"."""
+        ctx = PackingContext(
+            units=_library(), box=BoxSpec(requested_box_size=20.0), rng_seed=1
+        )
+        with pytest.raises(ValidationError,
+                           match=r"poly_1: its bounding sphere \(radius 12.0 A\) "
+                                 r"does not fit in the box \(side 20.0 A\)"):
+            get_strategy("mc_random").place(ctx)
+
 
 class TestBoxPacker:
     def _build_units(self, tmp_path, ff="oplsaa"):
