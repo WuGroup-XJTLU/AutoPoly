@@ -290,7 +290,7 @@ this feature.
 
 ## See also
 
-- [example_film_on_substrate.py](https://github.com/WuGroup-XJTLU/AutoPoly/blob/v2.0/examples/example_film_on_substrate.py) — runnable film + patterned variant
+- [example_film_on_substrate.py](https://github.com/WuGroup-XJTLU/AutoPoly/blob/main/examples/example_film_on_substrate.py) — runnable film + patterned variant
 - [MC Placement & Chain Growth](mc-placement.md) — the placement engine the film uses
 - [generate API](../reference/generate.md) — `substrate`, `subtract`, `box_dims` parameters
 - [Nanocomposites](nanocomposites.md) — finite particles (silica, alumina, carbon, Au/Ag) in a matrix
