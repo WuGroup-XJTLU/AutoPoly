@@ -105,8 +105,11 @@ class TestCopolymerEndToEnd:
         to silently replace the styrene middles with ethylene."""
         system = System(out=str(tmp_path / "aba"))
         poly = Polymer(chain_num=2, sequence=ABA_SEQUENCE, tacticity="atactic")
+        # Seeded, with room for two 10.6 A chain spheres: unseeded in a
+        # 40 A box the second chain failed MC placement about 1 run in 3
+        # (fallback grid full).
         generate(system, "aba", [poly], force_field="oplsaa",
-                 box_dims=(40.0, 40.0, 40.0))
+                 box_dims=(48.0, 48.0, 48.0), rng_seed=2026)
 
         masses, atoms, bonds = _parse_data_file(tmp_path / "aba" / "aba" / "system.data")
         comps, adj = _chains(atoms, bonds)

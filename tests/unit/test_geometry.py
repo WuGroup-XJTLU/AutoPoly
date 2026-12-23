@@ -32,6 +32,24 @@ def _det_config(**overrides):
     return GeometryConfig(use_mc_chain_growth=False, **overrides)
 
 
+class TestGeometryConfig:
+    def test_legacy_positional_arguments_preserved(self):
+        """The new conformer_seed must not shift the old positional fields."""
+        config = GeometryConfig(
+            True, 321, 45.0, 85.0, 1, 3.5, 2.5, 60.0, 7777
+        )
+        assert config.use_mc_chain_growth is True
+        assert config.mc_max_attempts == 321
+        assert config.mc_bond_angle_min == 45.0
+        assert config.mc_bond_angle_max == 85.0
+        assert config.mc_intrachain_exclude_neighbors == 1
+        assert config.offset == 3.5
+        assert config.offset_spacing == 2.5
+        assert config.rotate == 60.0
+        assert config.rng_seed == 7777
+        assert config.conformer_seed is None
+
+
 class TestLinearGeometry:
     def test_geometry_json_schema(self, tmp_path):
         system = System(out=str(tmp_path / "out"))
@@ -132,6 +150,64 @@ class TestLinearGeometry:
             data = json.loads(result.json_path.read_text())
             placements.append(data["chains"][0]["placements"])
         assert placements[0] == placements[1]
+
+    def test_same_builder_rebuilds_same_mc_placements(self, tmp_path):
+        """The local MC stream is reset at every build()."""
+        system = System(out=str(tmp_path / "out"))
+        poly = Polymer(chain_num=1, sequence=PE_SEQUENCE,
+                       tacticity="syndiotactic")
+        builder = GeometryBuilder(
+            system, "pe",
+            GeometryConfig(use_mc_chain_growth=True, rng_seed=1234),
+        )
+        first = builder.build([poly]).data["chains"][0]["placements"]
+        second = builder.build([poly]).data["chains"][0]["placements"]
+        assert first == second
+
+    def test_conformer_seed_changes_embedded_coordinates(self, tmp_path):
+        coords = []
+        for run, seed in ((1, 11), (2, 12)):
+            system = System(out=str(tmp_path / f"run{run}"))
+            poly = Polymer(chain_num=1, sequence=PE_SEQUENCE,
+                           tacticity="syndiotactic")
+            config = GeometryConfig(
+                use_mc_chain_growth=False, conformer_seed=seed
+            )
+            data = GeometryBuilder(system, "pe", config).build([poly]).data
+            coords.append({
+                name: [atom["coords"] for atom in variant["atoms"]]
+                for name, variant in data["variants"].items()
+                if variant["t1_variant_of"] is None
+            })
+        assert coords[0] != coords[1]
+
+    def test_seeded_build_does_not_touch_global_numpy_rng(self, tmp_path):
+        np.random.seed(9876)
+        before = np.random.get_state()
+        system = System(out=str(tmp_path / "out"))
+        poly = Polymer(chain_num=1, sequence=PE_SEQUENCE,
+                       tacticity="syndiotactic")
+        GeometryBuilder(
+            system, "pe",
+            GeometryConfig(use_mc_chain_growth=True, rng_seed=7,
+                           conformer_seed=3),
+        ).build([poly])
+        after = np.random.get_state()
+        assert before[0] == after[0]
+        assert np.array_equal(before[1], after[1])
+        assert before[2:] == after[2:]
+
+    def test_mc_config_records_effective_conformer_seed(self, tmp_path):
+        for run, config, expected in (
+            (1, GeometryConfig(use_mc_chain_growth=False), 42),
+            (2, GeometryConfig(use_mc_chain_growth=False,
+                               conformer_seed=17), 17),
+        ):
+            system = System(out=str(tmp_path / f"run{run}"))
+            poly = Polymer(chain_num=1, sequence=PE_SEQUENCE,
+                           tacticity="syndiotactic")
+            data = GeometryBuilder(system, "pe", config).build([poly]).data
+            assert data["mc_config"]["conformer_seed"] == expected
 
     def test_mc_placements_have_transforms(self, tmp_path):
         system = System(out=str(tmp_path / "out"))

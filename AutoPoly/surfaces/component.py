@@ -78,7 +78,7 @@ class BuiltinSlabComponent:
             "thickness": float(spec.thickness),
             "oh_density": float(spec.oh_density),
             "hydroxylate_bottom": bool(spec.hydroxylate_bottom),
-            "seed": spec.slab_seed,
+            "seed": spec.effective_slab_seed,
             "slab_ff": spec.slab_ff,
             "slab_types": spec.slab_types,
             "slab_charges": spec.slab_charges,

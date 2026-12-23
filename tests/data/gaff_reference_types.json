@@ -1,0 +1,928 @@
+{
+ "description": "antechamber GAFF/GAFF2 atom types; atom order of Chem.AddHs(Chem.MolFromSmiles(smiles)). Regenerate with tools/make_gaff_reference.py.",
+ "antechamber": "AmberTools 26.0 (conda-forge)",
+ "molecules": [
+  {
+   "name": "methane",
+   "smiles": "C",
+   "gaff": "c3 hc hc hc hc",
+   "gaff2": "c3 hc hc hc hc"
+  },
+  {
+   "name": "ethane",
+   "smiles": "CC",
+   "gaff": "c3 c3 hc hc hc hc hc hc",
+   "gaff2": "c3 c3 hc hc hc hc hc hc"
+  },
+  {
+   "name": "butane",
+   "smiles": "CCCC",
+   "gaff": "c3 c3 c3 c3 hc hc hc hc hc hc hc hc hc hc",
+   "gaff2": "c3 c3 c3 c3 hc hc hc hc hc hc hc hc hc hc"
+  },
+  {
+   "name": "hexane",
+   "smiles": "CCCCCC",
+   "gaff": "c3 c3 c3 c3 c3 c3 hc hc hc hc hc hc hc hc hc hc hc hc hc hc",
+   "gaff2": "c3 c3 c3 c3 c3 c3 hc hc hc hc hc hc hc hc hc hc hc hc hc hc"
+  },
+  {
+   "name": "isobutane",
+   "smiles": "CC(C)C",
+   "gaff": "c3 c3 c3 c3 hc hc hc hc hc hc hc hc hc hc",
+   "gaff2": "c3 c3 c3 c3 hc hc hc hc hc hc hc hc hc hc"
+  },
+  {
+   "name": "neopentane",
+   "smiles": "CC(C)(C)C",
+   "gaff": "c3 c3 c3 c3 c3 hc hc hc hc hc hc hc hc hc hc hc hc",
+   "gaff2": "c3 c3 c3 c3 c3 hc hc hc hc hc hc hc hc hc hc hc hc"
+  },
+  {
+   "name": "pp_trimer",
+   "smiles": "CC(C)CC(C)CC(C)C",
+   "gaff": "c3 c3 c3 c3 c3 c3 c3 c3 c3 c3 hc hc hc hc hc hc hc hc hc hc hc hc hc hc hc hc hc hc hc hc hc hc",
+   "gaff2": "c3 c3 c3 c3 c3 c3 c3 c3 c3 c3 hc hc hc hc hc hc hc hc hc hc hc hc hc hc hc hc hc hc hc hc hc hc"
+  },
+  {
+   "name": "ethylene",
+   "smiles": "C=C",
+   "gaff": "c2 c2 ha ha ha ha",
+   "gaff2": "c2 c2 ha ha ha ha"
+  },
+  {
+   "name": "propene",
+   "smiles": "C=CC",
+   "gaff": "c2 c2 c3 ha ha ha hc hc hc",
+   "gaff2": "c2 c2 c3 ha ha ha hc hc hc"
+  },
+  {
+   "name": "butadiene",
+   "smiles": "C=CC=C",
+   "gaff": "c2 ce ce c2 ha ha ha ha ha ha",
+   "gaff2": "c2 ce ce c2 ha ha ha ha ha ha"
+  },
+  {
+   "name": "isoprene",
+   "smiles": "C=C(C)C=C",
+   "gaff": "c2 ce c3 ce c2 ha ha hc hc hc ha ha ha",
+   "gaff2": "c2 ce c3 ce c2 ha ha hc hc hc ha ha ha"
+  },
+  {
+   "name": "cis_2_butene",
+   "smiles": "C/C=C\\C",
+   "gaff": "c3 c2 c2 c3 hc hc hc ha ha hc hc hc",
+   "gaff2": "c3 c2 c2 c3 hc hc hc ha ha hc hc hc"
+  },
+  {
+   "name": "benzene",
+   "smiles": "c1ccccc1",
+   "gaff": "ca ca ca ca ca ca ha ha ha ha ha ha",
+   "gaff2": "ca ca ca ca ca ca ha ha ha ha ha ha"
+  },
+  {
+   "name": "toluene",
+   "smiles": "Cc1ccccc1",
+   "gaff": "c3 ca ca ca ca ca ca hc hc hc ha ha ha ha ha",
+   "gaff2": "c3 ca ca ca ca ca ca hc hc hc ha ha ha ha ha"
+  },
+  {
+   "name": "ethylbenzene",
+   "smiles": "CCc1ccccc1",
+   "gaff": "c3 c3 ca ca ca ca ca ca hc hc hc hc hc ha ha ha ha ha",
+   "gaff2": "c3 c3 ca ca ca ca ca ca hc hc hc hc hc ha ha ha ha ha"
+  },
+  {
+   "name": "styrene",
+   "smiles": "C=Cc1ccccc1",
+   "gaff": "c2 ce ca ca ca ca ca ca ha ha ha ha ha ha ha ha",
+   "gaff2": "c2 ce ca ca ca ca ca ca ha ha ha ha ha ha ha ha"
+  },
+  {
+   "name": "ps_dimer",
+   "smiles": "CC(c1ccccc1)CC(C)c1ccccc1",
+   "gaff": "c3 c3 ca ca ca ca ca ca c3 c3 c3 ca ca ca ca ca ca hc hc hc hc ha ha ha ha ha hc hc hc hc hc hc ha ha ha ha ha",
+   "gaff2": "c3 c3 ca ca ca ca ca ca c3 c3 c3 ca ca ca ca ca ca hc hc hc hc ha ha ha ha ha hc hc hc hc hc hc ha ha ha ha ha"
+  },
+  {
+   "name": "naphthalene",
+   "smiles": "c1ccc2ccccc2c1",
+   "gaff": "ca ca ca ca ca ca ca ca ca ca ha ha ha ha ha ha ha ha",
+   "gaff2": "ca ca ca ca ca ca ca ca ca ca ha ha ha ha ha ha ha ha"
+  },
+  {
+   "name": "biphenyl",
+   "smiles": "c1ccc(cc1)-c1ccccc1",
+   "gaff": "ca ca ca cp ca ca cp ca ca ca ca ca ha ha ha ha ha ha ha ha ha ha",
+   "gaff2": "ca ca ca cp ca ca cp ca ca ca ca ca ha ha ha ha ha ha ha ha ha ha"
+  },
+  {
+   "name": "water",
+   "smiles": "O",
+   "gaff": "oh ho ho",
+   "gaff2": "oh ho ho"
+  },
+  {
+   "name": "methanol",
+   "smiles": "CO",
+   "gaff": "c3 oh h1 h1 h1 ho",
+   "gaff2": "c3 oh h1 h1 h1 ho"
+  },
+  {
+   "name": "ethanol",
+   "smiles": "CCO",
+   "gaff": "c3 c3 oh hc hc hc h1 h1 ho",
+   "gaff2": "c3 c3 oh hc hc hc h1 h1 ho"
+  },
+  {
+   "name": "phenol",
+   "smiles": "Oc1ccccc1",
+   "gaff": "oh ca ca ca ca ca ca ho ha ha ha ha ha",
+   "gaff2": "oh ca ca ca ca ca ca ho ha ha ha ha ha"
+  },
+  {
+   "name": "ethylene_glycol",
+   "smiles": "OCCO",
+   "gaff": "oh c3 c3 oh ho h1 h1 h1 h1 ho",
+   "gaff2": "oh c3 c3 oh ho h1 h1 h1 h1 ho"
+  },
+  {
+   "name": "dimethyl_ether",
+   "smiles": "COC",
+   "gaff": "c3 os c3 h1 h1 h1 h1 h1 h1",
+   "gaff2": "c3 os c3 h1 h1 h1 h1 h1 h1"
+  },
+  {
+   "name": "diethyl_ether",
+   "smiles": "CCOCC",
+   "gaff": "c3 c3 os c3 c3 hc hc hc h1 h1 h1 h1 hc hc hc",
+   "gaff2": "c3 c3 os c3 c3 hc hc hc h1 h1 h1 h1 hc hc hc"
+  },
+  {
+   "name": "peo_dimer",
+   "smiles": "COCCOC",
+   "gaff": "c3 os c3 c3 os c3 h1 h1 h1 h1 h1 h1 h1 h1 h1 h1",
+   "gaff2": "c3 os c3 c3 os c3 h1 h1 h1 h1 h1 h1 h1 h1 h1 h1"
+  },
+  {
+   "name": "thf",
+   "smiles": "C1CCOC1",
+   "gaff": "c3 c3 c3 os c3 hc hc hc hc h1 h1 h1 h1",
+   "gaff2": "c5 c5 c5 os c5 hc hc hc hc h1 h1 h1 h1"
+  },
+  {
+   "name": "dioxane",
+   "smiles": "C1COCCO1",
+   "gaff": "c3 c3 os c3 c3 os h1 h1 h1 h1 h1 h1 h1 h1",
+   "gaff2": "c6 c6 os c6 c6 os h1 h1 h1 h1 h1 h1 h1 h1"
+  },
+  {
+   "name": "anisole",
+   "smiles": "COc1ccccc1",
+   "gaff": "c3 os ca ca ca ca ca ca h1 h1 h1 ha ha ha ha ha",
+   "gaff2": "c3 os ca ca ca ca ca ca h1 h1 h1 ha ha ha ha ha"
+  },
+  {
+   "name": "diphenyl_ether",
+   "smiles": "c1ccc(cc1)Oc1ccccc1",
+   "gaff": "ca ca ca ca ca ca os ca ca ca ca ca ca ha ha ha ha ha ha ha ha ha ha",
+   "gaff2": "ca ca ca ca ca ca os ca ca ca ca ca ca ha ha ha ha ha ha ha ha ha ha"
+  },
+  {
+   "name": "pva_dimer",
+   "smiles": "CC(O)CC(O)C",
+   "gaff": "c3 c3 oh c3 c3 oh c3 hc hc hc h1 ho hc hc h1 ho hc hc hc",
+   "gaff2": "c3 c3 oh c3 c3 oh c3 hc hc hc h1 ho hc hc h1 ho hc hc hc"
+  },
+  {
+   "name": "acetaldehyde",
+   "smiles": "CC=O",
+   "gaff": "c3 c o hc hc hc h4",
+   "gaff2": "c3 c o hc hc hc h4"
+  },
+  {
+   "name": "acetone",
+   "smiles": "CC(C)=O",
+   "gaff": "c3 c c3 o hc hc hc hc hc hc",
+   "gaff2": "c3 c c3 o hc hc hc hc hc hc"
+  },
+  {
+   "name": "acetic_acid",
+   "smiles": "CC(=O)O",
+   "gaff": "c3 c o oh hc hc hc ho",
+   "gaff2": "c3 c o oh hc hc hc ho"
+  },
+  {
+   "name": "methyl_acetate",
+   "smiles": "CC(=O)OC",
+   "gaff": "c3 c o os c3 hc hc hc h1 h1 h1",
+   "gaff2": "c3 c o os c3 hc hc hc h1 h1 h1"
+  },
+  {
+   "name": "ethyl_acetate",
+   "smiles": "CCOC(C)=O",
+   "gaff": "c3 c3 os c c3 o hc hc hc h1 h1 hc hc hc",
+   "gaff2": "c3 c3 os c c3 o hc hc hc h1 h1 hc hc hc"
+  },
+  {
+   "name": "methyl_isobutyrate",
+   "smiles": "CC(C)C(=O)OC",
+   "gaff": "c3 c3 c3 c o os c3 hc hc hc hc hc hc hc h1 h1 h1",
+   "gaff2": "c3 c3 c3 c o os c3 hc hc hc hc hc hc hc h1 h1 h1"
+  },
+  {
+   "name": "mma",
+   "smiles": "C=C(C)C(=O)OC",
+   "gaff": "c2 ce c3 c o os c3 ha ha hc hc hc h1 h1 h1",
+   "gaff2": "c2 ce c3 c o os c3 ha ha hc hc hc h1 h1 h1"
+  },
+  {
+   "name": "pmma_dimer",
+   "smiles": "CC(C)(C(=O)OC)CC(C)(C)C(=O)OC",
+   "gaff": "c3 c3 c3 c o os c3 c3 c3 c3 c3 c o os c3 hc hc hc hc hc hc h1 h1 h1 hc hc hc hc hc hc hc hc h1 h1 h1",
+   "gaff2": "c3 c3 c3 c o os c3 c3 c3 c3 c3 c o os c3 hc hc hc hc hc hc h1 h1 h1 hc hc hc hc hc hc hc hc h1 h1 h1"
+  },
+  {
+   "name": "methyl_acrylate",
+   "smiles": "C=CC(=O)OC",
+   "gaff": "c2 ce c o os c3 ha ha ha h1 h1 h1",
+   "gaff2": "c2 ce c o os c3 ha ha ha h1 h1 h1"
+  },
+  {
+   "name": "acrylic_acid",
+   "smiles": "C=CC(=O)O",
+   "gaff": "c2 ce c o oh ha ha ha ho",
+   "gaff2": "c2 ce c o oh ha ha ha ho"
+  },
+  {
+   "name": "dimethyl_carbonate",
+   "smiles": "COC(=O)OC",
+   "gaff": "c3 os c o os c3 h1 h1 h1 h1 h1 h1",
+   "gaff2": "c3 os c o os c3 h1 h1 h1 h1 h1 h1"
+  },
+  {
+   "name": "diphenyl_carbonate",
+   "smiles": "O=C(Oc1ccccc1)Oc1ccccc1",
+   "gaff": "o c os ca ca ca ca ca ca os ca ca ca ca ca ca ha ha ha ha ha ha ha ha ha ha",
+   "gaff2": "o c os ca ca ca ca ca ca os ca ca ca ca ca ca ha ha ha ha ha ha ha ha ha ha"
+  },
+  {
+   "name": "methyl_benzoate",
+   "smiles": "COC(=O)c1ccccc1",
+   "gaff": "c3 os c o ca ca ca ca ca ca h1 h1 h1 ha ha ha ha ha",
+   "gaff2": "c3 os c o ca ca ca ca ca ca h1 h1 h1 ha ha ha ha ha"
+  },
+  {
+   "name": "dmt",
+   "smiles": "COC(=O)c1ccc(cc1)C(=O)OC",
+   "gaff": "c3 os c o ca ca ca ca ca ca c o os c3 h1 h1 h1 ha ha ha ha h1 h1 h1",
+   "gaff2": "c3 os c o ca ca ca ca ca ca c o os c3 h1 h1 h1 ha ha ha ha h1 h1 h1"
+  },
+  {
+   "name": "benzophenone",
+   "smiles": "O=C(c1ccccc1)c1ccccc1",
+   "gaff": "o c ca ca ca ca ca ca ca ca ca ca ca ca ha ha ha ha ha ha ha ha ha ha",
+   "gaff2": "o c ca ca ca ca ca ca ca ca ca ca ca ca ha ha ha ha ha ha ha ha ha ha"
+  },
+  {
+   "name": "pla_dimer",
+   "smiles": "CC(O)C(=O)OC(C)C(=O)OC",
+   "gaff": "c3 c3 oh c o os c3 c3 c o os c3 hc hc hc h1 ho h1 hc hc hc h1 h1 h1",
+   "gaff2": "c3 c3 oh c o os c3 c3 c o os c3 hc hc hc h1 ho h1 hc hc hc h1 h1 h1"
+  },
+  {
+   "name": "lactide",
+   "smiles": "CC1OC(=O)C(C)OC1=O",
+   "gaff": "c3 c3 os c o c3 c3 os c o hc hc hc h1 h1 hc hc hc",
+   "gaff2": "c3 c6 os c o c6 c3 os c o hc hc hc h1 h1 hc hc hc"
+  },
+  {
+   "name": "caprolactone",
+   "smiles": "O=C1CCCCCO1",
+   "gaff": "o c c3 c3 c3 c3 c3 os hc hc hc hc hc hc hc hc h1 h1",
+   "gaff2": "o c c3 c3 c3 c3 c3 os hc hc hc hc hc hc hc hc h1 h1"
+  },
+  {
+   "name": "methylamine",
+   "smiles": "CN",
+   "gaff": "c3 n3 h1 h1 h1 hn hn",
+   "gaff2": "c3 n8 h1 h1 h1 hn hn"
+  },
+  {
+   "name": "dimethylamine",
+   "smiles": "CNC",
+   "gaff": "c3 n3 c3 h1 h1 h1 hn h1 h1 h1",
+   "gaff2": "c3 n7 c3 h1 h1 h1 hn h1 h1 h1"
+  },
+  {
+   "name": "trimethylamine",
+   "smiles": "CN(C)C",
+   "gaff": "c3 n3 c3 c3 h1 h1 h1 h1 h1 h1 h1 h1 h1",
+   "gaff2": "c3 n3 c3 c3 h1 h1 h1 h1 h1 h1 h1 h1 h1"
+  },
+  {
+   "name": "aniline",
+   "smiles": "Nc1ccccc1",
+   "gaff": "nh ca ca ca ca ca ca hn hn ha ha ha ha ha",
+   "gaff2": "nv ca ca ca ca ca ca hn hn ha ha ha ha ha"
+  },
+  {
+   "name": "acetamide",
+   "smiles": "CC(N)=O",
+   "gaff": "c3 c n o hc hc hc hn hn",
+   "gaff2": "c3 c nt o hc hc hc hn hn"
+  },
+  {
+   "name": "nma",
+   "smiles": "CNC(C)=O",
+   "gaff": "c3 n c c3 o h1 h1 h1 hn hc hc hc",
+   "gaff2": "c3 ns c c3 o h1 h1 h1 hn hc hc hc"
+  },
+  {
+   "name": "dmf",
+   "smiles": "CN(C)C=O",
+   "gaff": "c3 n c3 c o h1 h1 h1 h1 h1 h1 h5",
+   "gaff2": "c3 n c3 c o h1 h1 h1 h1 h1 h1 h5"
+  },
+  {
+   "name": "dmac",
+   "smiles": "CN(C)C(C)=O",
+   "gaff": "c3 n c3 c c3 o h1 h1 h1 h1 h1 h1 hc hc hc",
+   "gaff2": "c3 n c3 c c3 o h1 h1 h1 h1 h1 h1 hc hc hc"
+  },
+  {
+   "name": "nmp",
+   "smiles": "CN1CCCC1=O",
+   "gaff": "c3 n c3 c3 c3 c o h1 h1 h1 h1 h1 hc hc hc hc",
+   "gaff2": "c3 n c5 c5 c5 c o h1 h1 h1 h1 h1 hc hc hc hc"
+  },
+  {
+   "name": "caprolactam",
+   "smiles": "O=C1CCCCCN1",
+   "gaff": "o c c3 c3 c3 c3 c3 n hc hc hc hc hc hc hc hc h1 h1 hn",
+   "gaff2": "o c c3 c3 c3 c3 c3 ns hc hc hc hc hc hc hc hc h1 h1 hn"
+  },
+  {
+   "name": "nylon6_frag",
+   "smiles": "CC(=O)NCCCCCC(=O)NC",
+   "gaff": "c3 c o n c3 c3 c3 c3 c3 c o n c3 hc hc hc hn h1 h1 hc hc hc hc hc hc hc hc hn h1 h1 h1",
+   "gaff2": "c3 c o ns c3 c3 c3 c3 c3 c o ns c3 hc hc hc hn h1 h1 hc hc hc hc hc hc hc hc hn h1 h1 h1"
+  },
+  {
+   "name": "acetanilide",
+   "smiles": "CC(=O)Nc1ccccc1",
+   "gaff": "c3 c o n ca ca ca ca ca ca hc hc hc hn ha ha ha ha ha",
+   "gaff2": "c3 c o ns ca ca ca ca ca ca hc hc hc hn ha ha ha ha ha"
+  },
+  {
+   "name": "urea",
+   "smiles": "NC(N)=O",
+   "gaff": "n c n o hn hn hn hn",
+   "gaff2": "nt c nt o hn hn hn hn"
+  },
+  {
+   "name": "methyl_carbamate",
+   "smiles": "COC(N)=O",
+   "gaff": "c3 os c n o h1 h1 h1 hn hn",
+   "gaff2": "c3 os c nt o h1 h1 h1 hn hn"
+  },
+  {
+   "name": "urethane_frag",
+   "smiles": "CNC(=O)OC",
+   "gaff": "c3 n c o os c3 h1 h1 h1 hn h1 h1 h1",
+   "gaff2": "c3 ns c o os c3 h1 h1 h1 hn h1 h1 h1"
+  },
+  {
+   "name": "n_methylphthalimide",
+   "smiles": "CN1C(=O)c2ccccc2C1=O",
+   "gaff": "c3 n c o ca ca ca ca ca ca c o h1 h1 h1 ha ha ha ha",
+   "gaff2": "c3 n c o ca ca ca ca ca ca c o h1 h1 h1 ha ha ha ha"
+  },
+  {
+   "name": "acetonitrile",
+   "smiles": "CC#N",
+   "gaff": "c3 c1 n1 hc hc hc",
+   "gaff2": "c3 c1 n1 hc hc hc"
+  },
+  {
+   "name": "pan_dimer",
+   "smiles": "CC(C#N)CC(C)C#N",
+   "gaff": "c3 c3 c1 n1 c3 c3 c3 c1 n1 hc hc hc hc hc hc hc hc hc hc",
+   "gaff2": "c3 c3 c1 n1 c3 c3 c3 c1 n1 hc hc hc hc hc hc hc hc hc hc"
+  },
+  {
+   "name": "pyridine",
+   "smiles": "c1ccncc1",
+   "gaff": "ca ca ca nb ca ca ha ha h4 h4 ha",
+   "gaff2": "ca ca ca nb ca ca ha ha h4 h4 ha"
+  },
+  {
+   "name": "pyrrole",
+   "smiles": "c1cc[nH]c1",
+   "gaff": "cc cc cd na cd ha ha h4 hn h4",
+   "gaff2": "cc cc cd na cd ha ha h4 hn h4"
+  },
+  {
+   "name": "imidazole",
+   "smiles": "c1c[nH]cn1",
+   "gaff": "cc cd na cd nc h4 h4 hn h5",
+   "gaff2": "cc cd na cd nc h4 h4 hn h5"
+  },
+  {
+   "name": "nitromethane",
+   "smiles": "C[N+](=O)[O-]",
+   "gaff": "c3 no o o h1 h1 h1",
+   "gaff2": "c3 no o o h1 h1 h1"
+  },
+  {
+   "name": "nitrobenzene",
+   "smiles": "[O-][N+](=O)c1ccccc1",
+   "gaff": "o no o ca ca ca ca ca ca ha ha ha ha ha",
+   "gaff2": "o no o ca ca ca ca ca ca ha ha ha ha ha"
+  },
+  {
+   "name": "vinylpyrrolidone",
+   "smiles": "C=CN1CCCC1=O",
+   "gaff": "c2 c2 n c3 c3 c3 c o ha ha h4 h1 h1 hc hc hc hc",
+   "gaff2": "c2 c2 n c5 c5 c5 c o ha ha h4 h1 h1 hc hc hc hc"
+  },
+  {
+   "name": "furan",
+   "smiles": "c1ccoc1",
+   "gaff": "cc cc cd os cd ha ha h4 h4",
+   "gaff2": "cc cc cd os cd ha ha h4 h4"
+  },
+  {
+   "name": "thiophene",
+   "smiles": "c1ccsc1",
+   "gaff": "cc cc cd ss cd ha ha h4 h4",
+   "gaff2": "cc cc cd ss cd ha ha h4 h4"
+  },
+  {
+   "name": "methanethiol",
+   "smiles": "CS",
+   "gaff": "c3 sh h1 h1 h1 hs",
+   "gaff2": "c3 sh h1 h1 h1 hs"
+  },
+  {
+   "name": "dimethyl_sulfide",
+   "smiles": "CSC",
+   "gaff": "c3 ss c3 h1 h1 h1 h1 h1 h1",
+   "gaff2": "c3 ss c3 h1 h1 h1 h1 h1 h1"
+  },
+  {
+   "name": "dmso",
+   "smiles": "CS(C)=O",
+   "gaff": "c3 s4 c3 o h1 h1 h1 h1 h1 h1",
+   "gaff2": "c3 s4 c3 o h1 h1 h1 h1 h1 h1"
+  },
+  {
+   "name": "dimethyl_sulfone",
+   "smiles": "CS(C)(=O)=O",
+   "gaff": "c3 s6 c3 o o h1 h1 h1 h1 h1 h1",
+   "gaff2": "c3 s6 c3 o o h1 h1 h1 h1 h1 h1"
+  },
+  {
+   "name": "diphenyl_sulfone",
+   "smiles": "O=S(=O)(c1ccccc1)c1ccccc1",
+   "gaff": "o sy o ca ca ca ca ca ca ca ca ca ca ca ca ha ha ha ha ha ha ha ha ha ha",
+   "gaff2": "o sy o ca ca ca ca ca ca ca ca ca ca ca ca ha ha ha ha ha ha ha ha ha ha"
+  },
+  {
+   "name": "dimethyl_disulfide",
+   "smiles": "CSSC",
+   "gaff": "c3 ss ss c3 h1 h1 h1 h1 h1 h1",
+   "gaff2": "c3 ss ss c3 h1 h1 h1 h1 h1 h1"
+  },
+  {
+   "name": "chloroform",
+   "smiles": "ClC(Cl)Cl",
+   "gaff": "cl c3 cl cl h3",
+   "gaff2": "cl c3 cl cl h3"
+  },
+  {
+   "name": "dcm",
+   "smiles": "ClCCl",
+   "gaff": "cl c3 cl h2 h2",
+   "gaff2": "cl c3 cl h2 h2"
+  },
+  {
+   "name": "ccl4",
+   "smiles": "ClC(Cl)(Cl)Cl",
+   "gaff": "cl c3 cl cl cl",
+   "gaff2": "cl c3 cl cl cl"
+  },
+  {
+   "name": "chlorobenzene",
+   "smiles": "Clc1ccccc1",
+   "gaff": "cl ca ca ca ca ca ca ha ha ha ha ha",
+   "gaff2": "cl ca ca ca ca ca ca ha ha ha ha ha"
+  },
+  {
+   "name": "fluorobenzene",
+   "smiles": "Fc1ccccc1",
+   "gaff": "f ca ca ca ca ca ca ha ha ha ha ha",
+   "gaff2": "f ca ca ca ca ca ca ha ha ha ha ha"
+  },
+  {
+   "name": "vinyl_chloride",
+   "smiles": "C=CCl",
+   "gaff": "c2 c2 cl ha ha h4",
+   "gaff2": "c2 c2 cl ha ha h4"
+  },
+  {
+   "name": "pvc_dimer",
+   "smiles": "CC(Cl)CC(C)Cl",
+   "gaff": "c3 c3 cl c3 c3 c3 cl hc hc hc h1 hc hc h1 hc hc hc",
+   "gaff2": "c3 c3 cl c3 c3 c3 cl hc hc hc h1 hc hc h1 hc hc hc"
+  },
+  {
+   "name": "pvdf_dimer",
+   "smiles": "CC(F)(F)CC(C)(F)F",
+   "gaff": "c3 c3 f f c3 c3 c3 f f hc hc hc hc hc hc hc hc",
+   "gaff2": "c3 c3 f f c3 c3 c3 f f hc hc hc hc hc hc hc hc"
+  },
+  {
+   "name": "ptfe_frag",
+   "smiles": "FC(F)(F)C(F)(F)C(F)(F)C(F)(F)F",
+   "gaff": "f c3 f f c3 f f c3 f f c3 f f f",
+   "gaff2": "f c3 f f c3 f f c3 f f c3 f f f"
+  },
+  {
+   "name": "trifluorotoluene",
+   "smiles": "FC(F)(F)c1ccccc1",
+   "gaff": "f c3 f f ca ca ca ca ca ca ha ha ha ha ha",
+   "gaff2": "f c3 f f ca ca ca ca ca ca ha ha ha ha ha"
+  },
+  {
+   "name": "bromobenzene",
+   "smiles": "Brc1ccccc1",
+   "gaff": "br ca ca ca ca ca ca ha ha ha ha ha",
+   "gaff2": "br ca ca ca ca ca ca ha ha ha ha ha"
+  },
+  {
+   "name": "iodomethane",
+   "smiles": "CI",
+   "gaff": "c3 i h1 h1 h1",
+   "gaff2": "c3 i h1 h1 h1"
+  },
+  {
+   "name": "trimethyl_phosphate",
+   "smiles": "COP(=O)(OC)OC",
+   "gaff": "c3 os p5 o os c3 os c3 h1 h1 h1 h1 h1 h1 h1 h1 h1",
+   "gaff2": "c3 os p5 o os c3 os c3 h1 h1 h1 h1 h1 h1 h1 h1 h1"
+  },
+  {
+   "name": "propyne",
+   "smiles": "CC#C",
+   "gaff": "c3 c1 c1 hc hc hc ha",
+   "gaff2": "c3 c1 c1 hc hc hc ha"
+  },
+  {
+   "name": "diacetylene",
+   "smiles": "C#CC#C",
+   "gaff": "c1 cg cg c1 ha ha",
+   "gaff2": "c1 cg cg c1 ha ha"
+  },
+  {
+   "name": "phenylacetylene",
+   "smiles": "C#Cc1ccccc1",
+   "gaff": "c1 cg ca ca ca ca ca ca ha ha ha ha ha ha",
+   "gaff2": "c1 cg ca ca ca ca ca ca ha ha ha ha ha ha"
+  },
+  {
+   "name": "acrylonitrile",
+   "smiles": "C=CC#N",
+   "gaff": "c2 ce cg n1 ha ha ha",
+   "gaff2": "c2 ce cg n1 ha ha ha"
+  },
+  {
+   "name": "hexatriene",
+   "smiles": "C=CC=CC=C",
+   "gaff": "c2 ce ce cf cf c2 ha ha ha ha ha ha ha ha",
+   "gaff2": "c2 ce ce cf cf c2 ha ha ha ha ha ha ha ha"
+  },
+  {
+   "name": "acrolein",
+   "smiles": "C=CC=O",
+   "gaff": "c2 ce c o ha ha ha h4",
+   "gaff2": "c2 ce c o ha ha ha h4"
+  },
+  {
+   "name": "benzoquinone",
+   "smiles": "O=C1C=CC(=O)C=C1",
+   "gaff": "o c cc cd c o cc cd ha ha ha ha",
+   "gaff2": "o c cc cd c o cc cd ha ha ha ha"
+  },
+  {
+   "name": "maleic_anhydride",
+   "smiles": "O=C1OC(=O)C=C1",
+   "gaff": "o c os c o cc cd ha ha",
+   "gaff2": "o c os c o cc cd ha ha"
+  },
+  {
+   "name": "maleimide",
+   "smiles": "O=C1NC(=O)C=C1",
+   "gaff": "o c n c o cc cd hn ha ha",
+   "gaff2": "o c ns c o cc cd hn ha ha"
+  },
+  {
+   "name": "pyridone",
+   "smiles": "O=c1cccc[nH]1",
+   "gaff": "o c cc cd cd cc n ha ha ha h4 hn",
+   "gaff2": "o c cc cd cd cc ns ha ha ha h4 hn"
+  },
+  {
+   "name": "cyclopentadiene",
+   "smiles": "C1=CCC=C1",
+   "gaff": "ce c2 c3 c2 ce ha ha hc hc ha ha",
+   "gaff2": "ce c2 c5 c2 ce ha ha hc hc ha ha"
+  },
+  {
+   "name": "guanidine",
+   "smiles": "NC(N)=N",
+   "gaff": "nh c2 nh n2 hn hn hn hn hn",
+   "gaff2": "nv c2 nv n2 hn hn hn hn hn"
+  },
+  {
+   "name": "methanesulfonamide",
+   "smiles": "CS(N)(=O)=O",
+   "gaff": "c3 s6 n3 o o h1 h1 h1 hn hn",
+   "gaff2": "c3 s6 n8 o o h1 h1 h1 hn hn"
+  },
+  {
+   "name": "tetramethylammonium",
+   "smiles": "C[N+](C)(C)C",
+   "gaff": "c3 n4 c3 c3 c3 hx hx hx hx hx hx hx hx hx hx hx hx",
+   "gaff2": "c3 n4 c3 c3 c3 hx hx hx hx hx hx hx hx hx hx hx hx"
+  },
+  {
+   "name": "methylammonium",
+   "smiles": "C[NH3+]",
+   "gaff": "c3 n4 hx hx hx hn hn hn",
+   "gaff2": "c3 nz hx hx hx hn hn hn"
+  },
+  {
+   "name": "acetate",
+   "smiles": "CC(=O)[O-]",
+   "gaff": "c3 c o o hc hc hc",
+   "gaff2": "c3 c o o hc hc hc"
+  },
+  {
+   "name": "cyclopropane",
+   "smiles": "C1CC1",
+   "gaff": "cx cx cx hc hc hc hc hc hc",
+   "gaff2": "cx cx cx hc hc hc hc hc hc"
+  },
+  {
+   "name": "cyclobutane",
+   "smiles": "C1CCC1",
+   "gaff": "cy cy cy cy hc hc hc hc hc hc hc hc",
+   "gaff2": "cy cy cy cy hc hc hc hc hc hc hc hc"
+  },
+  {
+   "name": "cyclopropene",
+   "smiles": "C1=CC1",
+   "gaff": "cu cu cx ha ha hc hc",
+   "gaff2": "cu cu cx ha ha hc hc"
+  },
+  {
+   "name": "oxirane",
+   "smiles": "C1CO1",
+   "gaff": "cx cx op h1 h1 h1 h1",
+   "gaff2": "cx cx op h1 h1 h1 h1"
+  },
+  {
+   "name": "oxetane",
+   "smiles": "C1COC1",
+   "gaff": "cy cy oq cy hc hc h1 h1 h1 h1",
+   "gaff2": "cy cy oq cy hc hc h1 h1 h1 h1"
+  },
+  {
+   "name": "aziridine",
+   "smiles": "C1CN1",
+   "gaff": "cx cx np h1 h1 h1 h1 hn",
+   "gaff2": "cx cx n5 h1 h1 h1 h1 hn"
+  },
+  {
+   "name": "thiirane",
+   "smiles": "C1CS1",
+   "gaff": "cx cx sp h1 h1 h1 h1",
+   "gaff2": "cx cx sp h1 h1 h1 h1"
+  },
+  {
+   "name": "dimethylaniline",
+   "smiles": "CN(C)c1ccccc1",
+   "gaff": "c3 nh c3 ca ca ca ca ca ca h1 h1 h1 h1 h1 h1 ha ha ha ha ha",
+   "gaff2": "c3 nh c3 ca ca ca ca ca ca h1 h1 h1 h1 h1 h1 ha ha ha ha ha"
+  },
+  {
+   "name": "n_methylaniline",
+   "smiles": "CNc1ccccc1",
+   "gaff": "c3 nh ca ca ca ca ca ca h1 h1 h1 hn ha ha ha ha ha",
+   "gaff2": "c3 nu ca ca ca ca ca ca h1 h1 h1 hn ha ha ha ha ha"
+  },
+  {
+   "name": "imine",
+   "smiles": "CC=NC",
+   "gaff": "c3 c2 n2 c3 hc hc hc h4 h1 h1 h1",
+   "gaff2": "c3 c2 n2 c3 hc hc hc h4 h1 h1 h1"
+  },
+  {
+   "name": "enamine",
+   "smiles": "CN(C)C=C",
+   "gaff": "c3 nh c3 c2 c2 h1 h1 h1 h1 h1 h1 h4 ha ha",
+   "gaff2": "c3 nh c3 c2 c2 h1 h1 h1 h1 h1 h1 h4 ha ha"
+  },
+  {
+   "name": "pyrimidine",
+   "smiles": "c1cncnc1",
+   "gaff": "ca ca nb ca nb ca ha h4 h5 h4",
+   "gaff2": "ca ca nb ca nb ca ha h4 h5 h4"
+  },
+  {
+   "name": "oxazole",
+   "smiles": "c1cocn1",
+   "gaff": "cc cd os cd nc h4 h4 h5",
+   "gaff2": "cc cd os cd nc h4 h4 h5"
+  },
+  {
+   "name": "n_methylpyrrole",
+   "smiles": "Cn1cccc1",
+   "gaff": "c3 na cc cd cd cc h1 h1 h1 h4 ha ha h4",
+   "gaff2": "c3 na cc cd cd cc h1 h1 h1 h4 ha ha h4"
+  },
+  {
+   "name": "indole",
+   "smiles": "c1ccc2[nH]ccc2c1",
+   "gaff": "ca ca ca ca na cc cd ca ca ha ha ha hn h4 ha ha",
+   "gaff2": "ca ca ca ca na cc cd ca ca ha ha ha hn h4 ha ha"
+  },
+  {
+   "name": "benzofuran",
+   "smiles": "c1ccc2occc2c1",
+   "gaff": "ca ca ca ca os cc cd ca ca ha ha ha h4 ha ha",
+   "gaff2": "ca ca ca ca os cc cd ca ca ha ha ha h4 ha ha"
+  },
+  {
+   "name": "quinoline",
+   "smiles": "c1ccc2ncccc2c1",
+   "gaff": "ca ca ca ca nb ca ca ca ca ca ha ha ha h4 ha ha ha",
+   "gaff2": "ca ca ca ca nb ca ca ca ca ca ha ha ha h4 ha ha ha"
+  },
+  {
+   "name": "terphenyl",
+   "smiles": "c1ccc(cc1)-c1ccc(cc1)-c1ccccc1",
+   "gaff": "ca ca ca cp ca ca cp ca ca cp ca ca cp ca ca ca ca ca ha ha ha ha ha ha ha ha ha ha ha ha ha ha",
+   "gaff2": "ca ca ca cp ca ca cp ca ca cp ca ca cp ca ca ca ca ca ha ha ha ha ha ha ha ha ha ha ha ha ha ha"
+  },
+  {
+   "name": "stilbene",
+   "smiles": "C(=Cc1ccccc1)c1ccccc1",
+   "gaff": "ce cf ca ca ca ca ca ca ca ca ca ca ca ca ha ha ha ha ha ha ha ha ha ha ha ha",
+   "gaff2": "ce cf ca ca ca ca ca ca ca ca ca ca ca ca ha ha ha ha ha ha ha ha ha ha ha ha"
+  },
+  {
+   "name": "acetyl_chloride",
+   "smiles": "CC(Cl)=O",
+   "gaff": "c3 c cl o hc hc hc",
+   "gaff2": "c3 c cl o hc hc hc"
+  },
+  {
+   "name": "thioacetone",
+   "smiles": "CC(C)=S",
+   "gaff": "c3 c c3 s hc hc hc hc hc hc",
+   "gaff2": "c3 cs c3 s hc hc hc hc hc hc"
+  },
+  {
+   "name": "methyl_isocyanate",
+   "smiles": "CN=C=O",
+   "gaff": "c3 n2 c1 o h1 h1 h1",
+   "gaff2": "c3 n2 c1 o h1 h1 h1"
+  },
+  {
+   "name": "trimethylphosphine",
+   "smiles": "CP(C)C",
+   "gaff": "c3 p3 c3 c3 hc hc hc hc hc hc hc hc hc",
+   "gaff2": "c3 p3 c3 c3 hc hc hc hc hc hc hc hc hc"
+  },
+  {
+   "name": "tmp_oxide",
+   "smiles": "CP(C)(C)=O",
+   "gaff": "c3 p5 c3 c3 o hc hc hc hc hc hc hc hc hc",
+   "gaff2": "c3 p5 c3 c3 o hc hc hc hc hc hc hc hc hc"
+  },
+  {
+   "name": "triphenylphosphate",
+   "smiles": "O=P(Oc1ccccc1)(Oc1ccccc1)Oc1ccccc1",
+   "gaff": "o p5 os ca ca ca ca ca ca os ca ca ca ca ca ca os ca ca ca ca ca ca ha ha ha ha ha ha ha ha ha ha ha ha ha ha ha",
+   "gaff2": "o p5 os ca ca ca ca ca ca os ca ca ca ca ca ca os ca ca ca ca ca ca ha ha ha ha ha ha ha ha ha ha ha ha ha ha ha"
+  },
+  {
+   "name": "ethyl_vinyl_ether",
+   "smiles": "CCOC=C",
+   "gaff": "c3 c3 os c2 c2 hc hc hc h1 h1 h4 ha ha",
+   "gaff2": "c3 c3 os c2 c2 hc hc hc h1 h1 h4 ha ha"
+  },
+  {
+   "name": "vinyl_acetate",
+   "smiles": "CC(=O)OC=C",
+   "gaff": "c3 c o os c2 c2 hc hc hc h4 ha ha",
+   "gaff2": "c3 c o os c2 c2 hc hc hc h4 ha ha"
+  },
+  {
+   "name": "methyl_vinyl_ketone",
+   "smiles": "CC(=O)C=C",
+   "gaff": "c3 c o ce c2 hc hc hc ha ha ha",
+   "gaff2": "c3 c o ce c2 hc hc hc ha ha ha"
+  },
+  {
+   "name": "bpa",
+   "smiles": "CC(C)(c1ccc(O)cc1)c1ccc(O)cc1",
+   "gaff": "c3 c3 c3 ca ca ca ca oh ca ca ca ca ca ca oh ca ca hc hc hc hc hc hc ha ha ho ha ha ha ha ho ha ha",
+   "gaff2": "c3 c3 c3 ca ca ca ca oh ca ca ca ca ca ca oh ca ca hc hc hc hc hc hc ha ha ho ha ha ha ha ho ha ha"
+  },
+  {
+   "name": "pmda_imide",
+   "smiles": "CN1C(=O)c2cc3C(=O)N(C)C(=O)c3cc2C1=O",
+   "gaff": "c3 n c o ca ca ca c o n c3 c o ca ca ca c o h1 h1 h1 ha h1 h1 h1 ha",
+   "gaff2": "c3 n c o ca ca ca c o n c3 c o ca ca ca c o h1 h1 h1 ha h1 h1 h1 ha"
+  },
+  {
+   "name": "peek_frag",
+   "smiles": "O=C(c1ccc(Oc2ccccc2)cc1)c1ccccc1",
+   "gaff": "o c ca ca ca ca os ca ca ca ca ca ca ca ca ca ca ca ca ca ca ha ha ha ha ha ha ha ha ha ha ha ha ha ha",
+   "gaff2": "o c ca ca ca ca os ca ca ca ca ca ca ca ca ca ca ca ca ca ca ha ha ha ha ha ha ha ha ha ha ha ha ha ha"
+  },
+  {
+   "name": "epoxy_glycidyl",
+   "smiles": "COCC1CO1",
+   "gaff": "c3 os c3 cx cx op h1 h1 h1 h1 h1 h1 h1 h1",
+   "gaff2": "c3 os c3 cx cx op h1 h1 h1 h1 h1 h1 h1 h1"
+  },
+  {
+   "name": "isocyanurate",
+   "smiles": "O=c1n(C)c(=O)n(C)c(=O)n1C",
+   "gaff": "o c n c3 c o n c3 c o n c3 h1 h1 h1 h1 h1 h1 h1 h1 h1",
+   "gaff2": "o c n c3 c o n c3 c o n c3 h1 h1 h1 h1 h1 h1 h1 h1 h1"
+  },
+  {
+   "name": "azobenzene",
+   "smiles": "c1ccc(cc1)N=Nc1ccccc1",
+   "gaff": "ca ca ca ca ca ca ne nf ca ca ca ca ca ca ha ha ha ha ha ha ha ha ha ha",
+   "gaff2": "ca ca ca ca ca ca ne nf ca ca ca ca ca ca ha ha ha ha ha ha ha ha ha ha"
+  },
+  {
+   "name": "ammonia",
+   "smiles": "N",
+   "gaff": "n3 hn hn hn",
+   "gaff2": "n9 hn hn hn"
+  },
+  {
+   "name": "hydrazine",
+   "smiles": "NN",
+   "gaff": "n3 n3 hn hn hn hn",
+   "gaff2": "n8 n8 hn hn hn hn"
+  },
+  {
+   "name": "dimethyl_sulfate",
+   "smiles": "COS(=O)(=O)OC",
+   "gaff": "c3 os s6 o o os c3 h1 h1 h1 h1 h1 h1",
+   "gaff2": "c3 os s6 o o os c3 h1 h1 h1 h1 h1 h1"
+  },
+  {
+   "name": "thiophenol",
+   "smiles": "Sc1ccccc1",
+   "gaff": "sh ca ca ca ca ca ca hs ha ha ha ha ha",
+   "gaff2": "sh ca ca ca ca ca ca hs ha ha ha ha ha"
+  },
+  {
+   "name": "diphenyl_sulfide",
+   "smiles": "c1ccc(cc1)Sc1ccccc1",
+   "gaff": "ca ca ca ca ca ca ss ca ca ca ca ca ca ha ha ha ha ha ha ha ha ha ha",
+   "gaff2": "ca ca ca ca ca ca ss ca ca ca ca ca ca ha ha ha ha ha ha ha ha ha ha"
+  },
+  {
+   "name": "dmac_vinyl",
+   "smiles": "C=CC(=O)N(C)C",
+   "gaff": "c2 ce c o n c3 c3 ha ha ha h1 h1 h1 h1 h1 h1",
+   "gaff2": "c2 ce c o n c3 c3 ha ha ha h1 h1 h1 h1 h1 h1"
+  },
+  {
+   "name": "cyanoacrylate",
+   "smiles": "C=C(C#N)C(=O)OC",
+   "gaff": "c2 ce cg n1 c o os c3 ha ha h1 h1 h1",
+   "gaff2": "c2 ce cg n1 c o os c3 ha ha h1 h1 h1"
+  }
+ ],
+ "untypable": {
+  "hmds": {
+   "smiles": "C[Si](C)(C)O[Si](C)(C)C",
+   "reason": "antechamber assigned 'Si' to Si2, which gaff.lt does not define"
+  },
+  "tms_methane": {
+   "smiles": "C[Si](C)(C)C",
+   "reason": "antechamber assigned 'Si' to Si2, which gaff.lt does not define"
+  }
+ }
+}

@@ -102,8 +102,8 @@ class RandomMCStrategy(PlacementStrategy):
 
     def place(self, ctx: PackingContext) -> PlacementResult:
         reject_inorganic_units(ctx, self.name)
-        if ctx.rng_seed is not None:
-            np.random.seed(ctx.rng_seed)
+        rng = (np.random.default_rng(ctx.rng_seed)
+               if ctx.rng_seed is not None else None)
 
         dims = ctx.box.box_dims or (None, None, None)
         if any(d is not None for d in dims):
@@ -125,7 +125,7 @@ class RandomMCStrategy(PlacementStrategy):
         cell_size = max(5.0, box_size / 20)
         collision_detector = CollisionDetector(box_bounds, cell_size)
         placer = MolecularPlacementMC(
-            box_bounds, collision_detector, ctx.mc_max_attempts
+            box_bounds, collision_detector, ctx.mc_max_attempts, rng=rng
         )
 
         items = []

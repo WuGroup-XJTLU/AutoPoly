@@ -36,6 +36,7 @@ Created on 2026-11-13
 @author: zwu
 """
 import copy
+import random
 import re
 from dataclasses import dataclass
 from functools import lru_cache
@@ -118,11 +119,12 @@ class Grafting:
         return n
 
     def chain_model(self, n: int):
-        """Copy of the graft polymer with chain_num = n."""
+        """Copy of the graft polymer with chain_num = n (random tacticity
+        choices drawn from the grafting seed, so they are reproducible)."""
         model = object.__new__(type(self.polymer))
         model.__dict__.update(copy.deepcopy(self.polymer.__dict__))
         model.chain_num = int(n)
-        model.set_Sequence()
+        model.set_Sequence(rng=random.Random(self.seed))
         return model
 
 

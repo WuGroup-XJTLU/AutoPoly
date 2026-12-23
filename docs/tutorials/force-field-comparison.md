@@ -36,4 +36,4 @@ After the run, diff the outputs across the six directories:
 
 - **`system.in.settings`** — different `pair_coeff`/`bond_coeff` sets per force field
 - **`system.in.init`** — Class II force fields (COMPASS) select different angle/dihedral styles
-- **`system.in.charges`** — OPLS-AA charges come from the parameter set; GAFF/GAFF2 use Gasteiger charges
+- **charges** (Atoms section of `system.data`) — OPLS-AA/L-OPLS charges come from the parameter set, COMPASS from bond increments; GAFF/GAFF2/DREIDING use Gasteiger charges unless `charge_method` says otherwise

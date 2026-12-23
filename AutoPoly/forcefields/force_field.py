@@ -27,10 +27,13 @@ Dependencies:
 Created on 2026-01-06
 @author: zwu
 """
+import fnmatch
 import os
+import pickle
+import re
+from fnmatch import fnmatchcase
 from pathlib import Path
 import subprocess
-import shutil
 import numpy as np
 from typing import List, Optional, Set, Dict, Tuple
 from ..core.system import logger
@@ -58,13 +61,12 @@ class ForceFieldManager:
         path_moltemplatesrc (str): Path to Moltemplate source
         force_field (str): Force field type ("oplsaa", "gaff", "gaff2", "lopls",
             "dreiding", "compass", or "openff")
-        ff_modify_dihedral (np.ndarray): Modified dihedral parameters
         path_oplsaaprm (str): Path to OPLS-AA force field parameters
         gaff_analyzer (GAFFAnalyzer): GAFF analyzer instance (for GAFF/GAFF2 force field)
     """
 
     def __init__(self, path_cwd: str, path_master: str, path_moltemplatesrc: str,
-                 force_field: str, ff_modify_dihedral: np.ndarray,
+                 force_field: str, ff_modify_dihedral: Optional[np.ndarray] = None,
                  monomer_files: Optional[List[str]] = None) -> None:
         """
         Initialize the ForceFieldManager.
@@ -74,7 +76,10 @@ class ForceFieldManager:
             path_master (str): Path to external dependencies
             path_moltemplatesrc (str): Path to Moltemplate source
             force_field (str): Force field type ("oplsaa", "gaff", or "lopls")
-            ff_modify_dihedral (np.ndarray): Modified dihedral parameters
+            ff_modify_dihedral: Ignored; kept for backward compatibility.
+                (It fed an OPLS-AA alkyl-dihedral rewrite keyed on atom
+                types 80-82 of an older OPLS file, which never matched the
+                bundled oplsaa.lt.)
             monomer_files (list, optional): Explicit monomer .lt file paths used
                 for parameter subsetting. If None, files are collected from the
                 `model` attribute (legacy behavior).
@@ -83,7 +88,6 @@ class ForceFieldManager:
         self.path_master = path_master
         self.path_moltemplatesrc = path_moltemplatesrc
         self.force_field = force_field
-        self.ff_modify_dihedral = ff_modify_dihedral
         self.monomer_files = monomer_files
 
         # Set force field parameter path based on force_field type
@@ -193,27 +197,30 @@ class ForceFieldManager:
 
     def make_gaff_lt(self) -> None:
         """
-        Create GAFF force field file using GAFFAnalyzer.
+        Create a GAFF or GAFF2 force field file using GAFFAnalyzer.
 
         This method delegates to the GAFFAnalyzer class to analyze the topology
-        used in the monomer files and creates a filtered version of gaff.lt
-        containing only the relevant parameters.
+        used in the monomer files and creates a filtered version of the selected
+        parameter file (gaff.lt for force_field="gaff", gaff2.lt for
+        force_field="gaff2") containing only the relevant parameters.
 
         The method:
         1. Validates that GAFF analyzer is initialized
         2. Calls GAFFAnalyzer.create_gaff_subset() to analyze monomers
-        3. Generates gaff.lt with only necessary parameters
+        3. Generates the selected .lt file with only necessary parameters
 
         Raises:
             SystemExit: If GAFF analyzer is not initialized or analysis fails
 
         Note:
-            This requires force_field="gaff" to be set during initialization.
-            The model attribute must be set before calling this method.
+            This requires force_field="gaff" or "gaff2" to be set during
+            initialization.  The model attribute must be set before calling
+            this method.
         """
         if self.gaff_analyzer is None:
             raise GenerationError(
-                "GAFF analyzer not initialized. Set force_field='gaff' to use this method."
+                "GAFF analyzer not initialized. Set force_field='gaff' or "
+                "'gaff2' to use this method."
             )
 
         self.gaff_analyzer.create_gaff_subset(
@@ -225,14 +232,17 @@ class ForceFieldManager:
         """
         Creates a subset of DREIDING parameters based on the monomer topology.
 
-        DREIDING uses atom types like C_3, O_3, H with dihedrals defined by
-        the two central atoms (outer atoms use wildcards). This method:
-        1. Extracts atom types used in monomers
-        2. Filters masses, pair_coeffs, bonds, angles by used types
-        3. Filters dihedrals by actual central bond pairs (the main source of over-inclusion)
-        4. Keeps generic improper definitions (only 3 types)
+        dreiding.lt defines its terms with moltemplate wildcards (C_3*,
+        *_2*, *_hd, C_R*_b1, ...).  This method:
+        1. Extracts the atom types used in the monomers
+        2. Keeps every mass, pair_coeff, bond, angle, dihedral and improper
+           line whose @atom: patterns all match a used type (an explicit
+           unused type on a kept line would be created without a mass)
+        3. Declares the hbond/dreiding/lj sub-style only when H-bond
+           donor/acceptor pair_coeffs are kept (LAMMPS rejects an unused
+           hybrid sub-style)
 
-        Falls back to full dreiding.lt if errors occur or model is not set.
+        Raises WorkflowError if the subset cannot be written.
         """
         dreiding_src = Path(self.path_oplsaaprm)
         dreiding_dst = Path(self.path_cwd) / "dreiding.lt"
@@ -260,29 +270,10 @@ class ForceFieldManager:
             if not atom_types:
                 raise GenerationError("  No atom types found in monomer files. Cannot create force field subset.")
 
-            # Step 2: Build bond graph and extract bond pairs for dihedral filtering
-            bond_pairs: Set[Tuple[str, str]] = set()
-            for filepath in monomer_files:
-                try:
-                    graph = self._build_dreiding_bond_graph(filepath)
-                    # Extract actual bond pairs (central bonds for dihedrals)
-                    for atom_id, (atom_type, neighbors) in graph.items():
-                        for neighbor_id in neighbors:
-                            neighbor_type = graph[neighbor_id][0]
-                            # Normalize pair
-                            if atom_type <= neighbor_type:
-                                bond_pairs.add((atom_type, neighbor_type))
-                            else:
-                                bond_pairs.add((neighbor_type, atom_type))
-                except Exception as e:
-                    logger.warning(f"  Could not build graph from {filepath}: {e}")
-
-            logger.info(f"  Found {len(bond_pairs)} unique bond pairs")
-
-            # Step 3: Parse dreiding.lt and filter sections
+            # Step 2: Parse dreiding.lt and filter sections
             sections = self._parse_dreiding_lt_sections(str(dreiding_src))
 
-            # Step 4: Write filtered output
+            # Step 3: Write filtered output
             with open(dreiding_dst, 'w') as f:
                 # Header comment
                 f.write("# DREIDING Force Field Subset\n")
@@ -292,9 +283,19 @@ class ForceFieldManager:
 
                 f.write("DREIDING {\n\n")
 
-                # Write Init section unchanged
+                # Write Init section; LAMMPS aborts on an unused hybrid
+                # sub-style, so hbond/dreiding/lj is declared only when
+                # donor-acceptor pair_coeffs are written (see below)
+                has_hbond = any(
+                    'hbond/dreiding' in line
+                    and self._dreiding_line_matches(line, atom_types)
+                    for line in sections['pair_coeffs']
+                )
                 f.write("  write_once(\"In Init\") {\n")
                 for line in sections['init']:
+                    if not has_hbond and line.startswith('pair_style'):
+                        line = re.sub(
+                            r'\s+hbond/dreiding/lj(\s+[-+0-9.eE]+)*', '', line)
                     f.write(f"    {line}\n")
                 f.write("  } # End of init\n\n")
 
@@ -315,20 +316,21 @@ class ForceFieldManager:
                 # Filter and write Pair Coeffs
                 f.write("  write_once(\"In Settings\") {\n")
                 pair_count = 0
+                hbond_count = 0
                 for line in sections['pair_coeffs']:
                     if 'pair_coeff' in line and '@atom:' in line:
-                        parts = line.split('@atom:')
-                        if len(parts) >= 3:
-                            type1 = parts[1].split()[0]
-                            type2 = parts[2].split()[0]
-                            if self._dreiding_type_matches(type1, atom_types) and \
-                               self._dreiding_type_matches(type2, atom_types):
-                                f.write(f"\t{line}\n")
-                                pair_count += 1
+                        # hbond/dreiding/lj lines name the H type as a third
+                        # @atom: token; every token must match a used type
+                        if self._dreiding_line_matches(line, atom_types):
+                            f.write(f"\t{line}\n")
+                            pair_count += 1
+                            if 'hbond/dreiding' in line:
+                                hbond_count += 1
                     else:
                         f.write(f"\t{line}\n")
                 f.write("  } # End of pair_coeffs\n\n")
-                logger.info(f"  Pair coeffs: {pair_count} (from {len(sections['pair_coeffs'])})")
+                logger.info(f"  Pair coeffs: {pair_count} (from {len(sections['pair_coeffs'])}), "
+                            f"{hbond_count} hbond/dreiding/lj")
 
                 # Filter and write Bond definitions
                 f.write("  write_once(\"Data Bonds By Type\") {\n")
@@ -336,16 +338,11 @@ class ForceFieldManager:
                 kept_bonds: Set[str] = set()
                 for line in sections['bond_defs']:
                     if '@bond:' in line and '@atom:' in line:
-                        parts = line.split('@atom:')
-                        if len(parts) >= 3:
-                            type1 = parts[1].split()[0]
-                            type2 = parts[2].split()[0]
-                            if self._dreiding_type_matches(type1, atom_types) and \
-                               self._dreiding_type_matches(type2, atom_types):
-                                bond_name = line.split('@bond:')[1].split()[0]
-                                kept_bonds.add(bond_name)
-                                f.write(f"\t{line}\n")
-                                bond_def_count += 1
+                        if self._dreiding_line_matches(line, atom_types):
+                            bond_name = line.split('@bond:')[1].split()[0]
+                            kept_bonds.add(bond_name)
+                            f.write(f"\t{line}\n")
+                            bond_def_count += 1
                 f.write("  } # End of bond defs\n\n")
                 logger.info(f"  Bond defs: {bond_def_count} (from {len(sections['bond_defs'])})")
 
@@ -369,18 +366,11 @@ class ForceFieldManager:
                 kept_angles: Set[str] = set()
                 for line in sections['angle_defs']:
                     if '@angle:' in line and '@atom:' in line:
-                        parts = line.split('@atom:')
-                        if len(parts) >= 4:
-                            type1 = parts[1].split()[0]
-                            type2 = parts[2].split()[0]
-                            type3 = parts[3].split()[0]
-                            if self._dreiding_type_matches(type1, atom_types) and \
-                               self._dreiding_type_matches(type2, atom_types) and \
-                               self._dreiding_type_matches(type3, atom_types):
-                                angle_name = line.split('@angle:')[1].split()[0]
-                                kept_angles.add(angle_name)
-                                f.write(f"\t{line}\n")
-                                angle_def_count += 1
+                        if self._dreiding_line_matches(line, atom_types):
+                            angle_name = line.split('@angle:')[1].split()[0]
+                            kept_angles.add(angle_name)
+                            f.write(f"\t{line}\n")
+                            angle_def_count += 1
                 f.write("  } # End of angle defs\n\n")
                 logger.info(f"  Angle defs: {angle_def_count} (from {len(sections['angle_defs'])})")
 
@@ -398,25 +388,24 @@ class ForceFieldManager:
                 f.write("  } # End of angle_coeffs\n\n")
                 logger.info(f"  Angle coeffs: {angle_coeff_count}")
 
-                # Filter Dihedral definitions - this is the key reduction
-                # DREIDING dihedrals use @atom:* for outer atoms, so filter by central pair
+                # Filter Dihedral definitions by their atom patterns.  The
+                # central pair is not checked against the monomer bond
+                # graphs: bonds between monomers (e.g. nylon's amide C-N)
+                # are in no single monomer file, and the type filter alone
+                # keeps only tens of the ~17500 definitions.  Outer atoms
+                # are explicit in some definitions (@atom:B_3 @atom:C_R*
+                # @atom:C_3* @atom:*); an unused explicit type would be
+                # created by moltemplate without a mass.
                 f.write("  write_once(\"Data Dihedrals By Type\") {\n")
                 dihedral_def_count = 0
                 kept_dihedrals: Set[str] = set()
                 for line in sections['dihedral_defs']:
                     if '@dihedral:' in line and '@atom:' in line:
-                        parts = line.split('@atom:')
-                        if len(parts) >= 5:
-                            # DREIDING format: @dihedral:X-Y @atom:* @atom:X @atom:Y @atom:*
-                            # Central atoms are at positions 2 and 3 (1-indexed)
-                            type2 = parts[2].split()[0]
-                            type3 = parts[3].split()[0]
-                            # Check if this central bond pair exists in our topology
-                            if self._dreiding_dihedral_matches(type2, type3, bond_pairs, atom_types):
-                                dihedral_name = line.split('@dihedral:')[1].split()[0]
-                                kept_dihedrals.add(dihedral_name)
-                                f.write(f"\t{line}\n")
-                                dihedral_def_count += 1
+                        if self._dreiding_line_matches(line, atom_types):
+                            dihedral_name = line.split('@dihedral:')[1].split()[0]
+                            kept_dihedrals.add(dihedral_name)
+                            f.write(f"\t{line}\n")
+                            dihedral_def_count += 1
                 f.write("  } # End of dihedral defs\n\n")
                 logger.info(f"  Dihedral defs: {dihedral_def_count} (from {len(sections['dihedral_defs'])})")
 
@@ -434,16 +423,21 @@ class ForceFieldManager:
                 f.write("  } # End of dihedral_coeffs\n\n")
                 logger.info(f"  Dihedral coeffs: {dihedral_coeff_count}")
 
-                # Write Improper definitions (keep all - only 3 generic types)
+                # Write Improper definitions (X_2, X_R, C_31) whose types are used
                 f.write("  write_once(\"Data Impropers By Type (cenIsortJKL.py)\") {\n")
+                kept_impropers: Set[str] = set()
                 for line in sections['improper_defs']:
-                    f.write(f"\t{line}\n")
+                    if self._dreiding_line_matches(line, atom_types):
+                        kept_impropers.add(line.split('@improper:')[1].split()[0])
+                        f.write(f"\t{line}\n")
                 f.write("  } # End of improper defs\n\n")
 
                 # Write Improper Coeffs
                 f.write("  write_once(\"In Settings\") {\n")
                 for line in sections['improper_coeffs']:
-                    f.write(f"\t{line}\n")
+                    if '@improper:' not in line or \
+                       line.split('@improper:')[1].split()[0] in kept_impropers:
+                        f.write(f"\t{line}\n")
                 f.write("  } # End of improper_coeffs\n\n")
 
                 f.write("}  # DREIDING\n")
@@ -458,17 +452,6 @@ class ForceFieldManager:
 
         except Exception as e:
             raise WorkflowError(f"Error in make_dreiding_subset: {str(e)}") from e
-
-    def _build_dreiding_bond_graph(self, filepath: str) -> Dict[str, Tuple[str, List[str]]]:
-        """Build a bond connectivity graph from a DREIDING monomer .lt file.
-
-        Args:
-            filepath: Path to monomer .lt file
-
-        Returns:
-            Dictionary mapping atom_id -> (atom_type, [neighbor_atom_ids])
-        """
-        return parse_bond_graph(filepath)
 
     def _parse_dreiding_lt_sections(self, dreiding_file: str) -> Dict[str, List[str]]:
         """Parse dreiding.lt file into sections.
@@ -571,87 +554,40 @@ class ForceFieldManager:
     def _dreiding_type_matches(self, pattern: str, used_types: Set[str]) -> bool:
         """Check if a DREIDING atom type pattern matches any used types.
 
-        DREIDING uses wildcards like C_3*, O_3*, etc. in pair_coeff.
+        dreiding.lt uses moltemplate wildcards anywhere in a pattern
+        (C_3*, *_2*, *_hd, C_R*_b1, ...).
 
         Args:
-            pattern: Atom type pattern (may contain * wildcard)
+            pattern: Atom type pattern (may contain * or ? wildcards)
             used_types: Set of atom types actually used
 
         Returns:
             True if pattern matches at least one used type
         """
-        if pattern == '*':
-            return True  # Universal wildcard
+        return any(fnmatchcase(t, pattern) for t in used_types)
 
-        if '*' in pattern:
-            # Pattern like C_3* matches C_3, C_32, C_33, etc.
-            prefix = pattern.rstrip('*')
-            for used_type in used_types:
-                if used_type.startswith(prefix):
-                    return True
-            return False
-        else:
-            # Exact match
-            return pattern in used_types
+    def _dreiding_line_matches(self, line: str, used_types: Set[str]) -> bool:
+        """True if every @atom: pattern on a dreiding.lt line matches a used type.
 
-    def _dreiding_dihedral_matches(self, type2: str, type3: str,
-                                   bond_pairs: Set[Tuple[str, str]],
-                                   atom_types: Set[str]) -> bool:
-        """Check if a DREIDING dihedral's central bond pair matches our topology.
-
-        DREIDING dihedrals use wildcards for outer atoms, so we only need to check
-        the central bond pair.
-
-        Args:
-            type2: Central atom type 2 (may have wildcard like C_3*)
-            type3: Central atom type 3 (may have wildcard like O_3*)
-            bond_pairs: Set of actual bond pairs in our topology
-            atom_types: Set of atom types used
-
-        Returns:
-            True if this dihedral's central bond exists in our topology
+        Any explicit (wildcard-free) @atom: name that moltemplate reads
+        defines that atom type, so a kept line must not name an unused one.
         """
-        # First check if types match any used atom types
-        type2_matches = self._dreiding_type_matches(type2, atom_types)
-        type3_matches = self._dreiding_type_matches(type3, atom_types)
-
-        if not (type2_matches and type3_matches):
-            return False
-
-        # Check if any actual bond pair matches this pattern
-        for pair in bond_pairs:
-            p1, p2 = pair
-            # Check both directions
-            if (self._pattern_matches_type(type2, p1) and self._pattern_matches_type(type3, p2)) or \
-               (self._pattern_matches_type(type2, p2) and self._pattern_matches_type(type3, p1)):
-                return True
-        return False
-
-    def _pattern_matches_type(self, pattern: str, actual_type: str) -> bool:
-        """Check if a pattern matches an actual atom type.
-
-        Args:
-            pattern: Pattern (may have * wildcard)
-            actual_type: Actual atom type
-
-        Returns:
-            True if pattern matches the type
-        """
-        if pattern == '*':
-            return True
-        if '*' in pattern:
-            prefix = pattern.rstrip('*')
-            return actual_type.startswith(prefix)
-        return pattern == actual_type
+        patterns = [part.split()[0] for part in line.split('@atom:')[1:]]
+        return bool(patterns) and all(
+            self._dreiding_type_matches(p, used_types) for p in patterns
+        )
 
     def make_compass_subset(self) -> None:
         """
-        Creates a subset of COMPASS parameters based on the monomer topology.
+        Creates a subset of COMPASS parameters for the atom types of the monomers.
 
         COMPASS (class2 force field) uses atom types like c4, o2e, h1 with complex
-        cross-terms. This method filters parameters by actual topology.
+        cross-terms.  The subset declares (replace{}, Data Masses) exactly the
+        atom types used by the monomer .lt files and keeps the pair and bonded
+        definitions that can apply to them.
 
-        Falls back to full compass_published.lt if errors occur or model is not set.
+        Raises:
+            WorkflowError: if a monomer uses a type the file does not define.
         """
         compass_src = Path(self.path_oplsaaprm)
         compass_dst = Path(self.path_cwd) / "compass_published.lt"
@@ -679,54 +615,34 @@ class ForceFieldManager:
             if not atom_types:
                 raise GenerationError("  No atom types found in monomer files. Cannot create force field subset.")
 
-            # Step 2: Build bond graph for topology filtering
-            bond_pairs: Set[str] = set()  # Store as "type1~type2" for comparison
-            for filepath in monomer_files:
-                try:
-                    graph = self._build_compass_bond_graph(filepath)
-                    for atom_id, (atom_type, neighbors) in graph.items():
-                        for neighbor_id in neighbors:
-                            neighbor_type = graph[neighbor_id][0]
-                            # Create normalized bond pair key
-                            if atom_type <= neighbor_type:
-                                bond_pairs.add(f"{atom_type}~{neighbor_type}")
-                            else:
-                                bond_pairs.add(f"{neighbor_type}~{atom_type}")
-                except Exception as e:
-                    logger.warning(f"  Could not build graph from {filepath}: {e}")
-
-            logger.info(f"  Found {len(bond_pairs)} unique bond pairs")
-
-            # Step 3: Parse and filter compass_published.lt
-            # COMPASS uses complex extended atom type format with ~p, ~b, ~a, ~d, ~i fields
-            # We need to match based on the 'p' (pair) field primarily
+            # Step 2: Parse compass_published.lt and expand the used types
+            # to their full names (c41o -> c41o~pc41o~bc4~ac4~dc4~ic4), which
+            # the "By Type" sections and pair_coeff lines match with
+            # wildcard patterns.
             sections = self._parse_compass_lt_sections(str(compass_src))
+            full_names = self._compass_full_names(sections['replace_block'])
+            unknown = sorted(atom_types - set(full_names))
+            if unknown:
+                raise GenerationError(
+                    f"  Atom types {unknown} are not defined in {compass_src.name}"
+                )
+            used_full_names = sorted(full_names[t] for t in atom_types)
+            logger.info(f"  Atom types: {sorted(atom_types)}")
 
-            # Extract the core pair types used (the ~p field)
-            core_pair_types = self._extract_compass_core_types(atom_types)
-            logger.info(f"  Core pair types: {sorted(core_pair_types)}")
+            def keep(line: str) -> bool:
+                return self._compass_patterns_match(line, used_full_names)
 
-            # Extract class mappings from replace{} block
-            class_mappings = self._extract_compass_class_mappings(sections['replace_block'], core_pair_types)
-            logger.info(f"  Class mappings: {class_mappings}")
-
-            # Get the actual class sets for filtering
-            bond_classes = self._get_compass_bond_classes(core_pair_types, class_mappings)
-            angle_classes = self._get_compass_angle_classes(core_pair_types, class_mappings)
-            dihedral_classes = self._get_compass_dihedral_classes(core_pair_types, class_mappings)
-            improper_classes = self._get_compass_improper_classes(core_pair_types, class_mappings)
-
-            logger.info(f"  Bond classes: {sorted(bond_classes)}")
-            logger.info(f"  Angle classes: {sorted(angle_classes)}")
-            logger.info(f"  Dihedral classes: {sorted(dihedral_classes)}")
-            logger.info(f"  Improper classes: {sorted(improper_classes)}")
-
-            # Step 4: Write filtered output
+            # Step 3: Write filtered output.  Only the used types may appear
+            # in the replace{} block and in Data Masses: moltemplate numbers
+            # every atom type named in a replace{} entry, and LAMMPS rejects
+            # a data file whose Masses section lacks some of them.  Pair and
+            # bonded definitions are kept when each of their @atom patterns
+            # matches a used type (wildcard "X" positions included).
             with open(compass_dst, 'w') as f:
                 # Header
                 f.write("# COMPASS Force Field Subset\n")
                 f.write(f"# Generated by AutoPoly from {compass_src.name}\n")
-                f.write(f"# Total core atom types: {len(core_pair_types)}\n\n")
+                f.write(f"# Atom types: {len(atom_types)}\n\n")
 
                 # Write replace{} block (always include - needed for type expansion)
                 if sections['replace_block']:
@@ -734,8 +650,7 @@ class ForceFieldManager:
                     f.write("  # Atom type expansion rules\n")
                     f.write("  replace{\n")
                     for line in sections['replace_block']:
-                        # Only include replace rules for used core types
-                        if self._compass_replace_matches(line, core_pair_types):
+                        if self._compass_simple_name(line) in atom_types:
                             f.write(f"    {line}\n")
                     f.write("  }\n\n")
                 else:
@@ -751,10 +666,9 @@ class ForceFieldManager:
                 f.write("  write_once(\"Data Masses\") {\n")
                 masses_count = 0
                 for line in sections['masses']:
-                    if '@atom:' in line:
-                        if self._compass_type_matches(line, core_pair_types):
-                            f.write(f"    {line}\n")
-                            masses_count += 1
+                    if self._compass_simple_name(line) in atom_types:
+                        f.write(f"    {line}\n")
+                        masses_count += 1
                 f.write("  } # End of masses\n\n")
                 logger.info(f"  Masses: {masses_count} (from {len(sections['masses'])})")
 
@@ -763,22 +677,17 @@ class ForceFieldManager:
                 pair_count = 0
                 for line in sections['pair_coeffs']:
                     if 'pair_coeff' in line:
-                        if self._compass_type_matches(line, core_pair_types):
+                        if keep(line):
                             f.write(f"    {line}\n")
                             pair_count += 1
                 f.write("  } # End of pair_coeffs\n\n")
                 logger.info(f"  Pair coeffs: {pair_count} (from {len(sections['pair_coeffs'])})")
 
-                # Write Charge By Bond (filtered)
-                if sections['charge_by_bond']:
-                    f.write("  write_once(\"Data Charge By Bond\") {\n")
-                    charge_count = 0
-                    for line in sections['charge_by_bond']:
-                        if self._compass_charge_matches_v2(line, bond_classes):
-                            f.write(f"    {line}\n")
-                            charge_count += 1
-                    f.write("  } # End of charge by bond\n\n")
-                    logger.info(f"  Charge by bond: {charge_count} (from {len(sections['charge_by_bond'])})")
+                # No "Data Charge By Bond": stage 2 sums the bond increments
+                # into the Data Atoms charges (partial_charges.py), so the
+                # charges live in system.data like for every other force
+                # field (moltemplate would put them only into "set atom"
+                # lines of system.in.charges).
 
                 # Write Bond defs and coeffs (filtered)
                 f.write("  write_once(\"Data Bonds By Type\") {\n")
@@ -786,7 +695,7 @@ class ForceFieldManager:
                 kept_bonds: Set[str] = set()
                 for line in sections['bond_defs']:
                     if '@bond:' in line:
-                        if self._compass_bond_matches_v2(line, bond_classes):
+                        if keep(line):
                             bond_name = line.split('@bond:')[1].split()[0]
                             kept_bonds.add(bond_name)
                             f.write(f"    {line}\n")
@@ -808,7 +717,7 @@ class ForceFieldManager:
                 kept_angles: Set[str] = set()
                 for line in sections['angle_defs']:
                     if '@angle:' in line:
-                        if self._compass_angle_matches_v2(line, angle_classes):
+                        if keep(line):
                             angle_name = line.split('@angle:')[1].split()[0]
                             kept_angles.add(angle_name)
                             f.write(f"    {line}\n")
@@ -830,7 +739,7 @@ class ForceFieldManager:
                 kept_dihedrals: Set[str] = set()
                 for line in sections['dihedral_defs']:
                     if '@dihedral:' in line:
-                        if self._compass_dihedral_matches_v2(line, dihedral_classes):
+                        if keep(line):
                             dihedral_name = line.split('@dihedral:')[1].split()[0]
                             kept_dihedrals.add(dihedral_name)
                             f.write(f"    {line}\n")
@@ -852,7 +761,7 @@ class ForceFieldManager:
                 kept_impropers: Set[str] = set()
                 for line in sections['improper_defs']:
                     if '@improper:' in line:
-                        if self._compass_improper_matches_v2(line, improper_classes):
+                        if keep(line):
                             improper_name = line.split('@improper:')[1].split()[0]
                             kept_impropers.add(improper_name)
                             f.write(f"    {line}\n")
@@ -901,19 +810,22 @@ class ForceFieldManager:
         3. Filters In Charges, Data Masses, pair_coeff by used types
         4. Filters Bond/Angle/Dihedral/Improper defs and coeffs by class matching
 
-        Falls back to full .lt file if errors occur or model is not set.
+        L-OPLS: the subset of oplsaa.lt (the OPLS-AA types of the monomers
+        plus the bonded classes of the L-OPLS types) is followed by the
+        L-OPLS additions of loplsaa.lt, which augment the same OPLSAA object.
+        (The previous LOPLS subset parsed loplsaa.lt with integer types, so
+        the L types were dropped and moltemplate failed.)
         """
         src_lt = Path(self.path_oplsaaprm)
         ff_dir = Path(self.path_master) / "moltemplate" / "force_fields"
-
+        lopls_lt = None
         if self.force_field == "lopls":
+            lopls_lt = src_lt
+            src_lt = ff_dir / "oplsaa.lt"
             dst_lt = Path(self.path_cwd) / "loplsaa.lt"
-            base_lt = ff_dir / "oplsaa2024.lt"
-            ff_name = "LOPLSAA"
         else:
             dst_lt = Path(self.path_cwd) / "oplsaa.lt"
-            base_lt = None
-            ff_name = "OPLSAA"
+        ff_name = "OPLSAA"
 
         if not src_lt.exists():
             raise GenerationError(f"OPLS-AA force field file not found: {src_lt}")
@@ -925,18 +837,18 @@ class ForceFieldManager:
             monomer_files = list(dict.fromkeys(self._get_monomer_files()))
             logger.info(f"  Found {len(monomer_files)} monomer files")
 
-            # Extract atom types from monomers (numeric OPLS-AA types, e.g. 54, 60)
-            atom_types: Set[int] = set()
+            # Atom types of the monomers: numeric OPLS-AA types (54, 60, ...)
+            # and, for L-OPLS, the L types (54L, 60LCH2, ...)
+            used: Set[str] = set()
             for filepath in monomer_files:
-                try:
-                    atom_types.update(extract_atom_types_from_lt(filepath, int))
-                except Exception as e:
-                    logger.warning(f"  Could not parse {filepath}: {e}")
-
-            logger.info(f"  Found {len(atom_types)} unique atom types: {sorted(atom_types)}")
-
-            if not atom_types:
+                used.update(extract_atom_types_from_lt(filepath))
+            atom_types: Set[int] = {int(t) for t in used if t.isdigit()}
+            l_types = sorted(t for t in used if not t.isdigit())
+            logger.info(f"  Found {len(used)} unique atom types: "
+                        f"{sorted(atom_types)} {l_types}")
+            if not used:
                 raise GenerationError("  No atom types found in monomer files. Cannot create force field subset.")
+            l_classes = self._lopls_type_classes(lopls_lt, l_types) if l_types else {}
 
             # Step 2: Parse oplsaa.lt and extract sections
             sections = self._parse_oplsaa_lt_sections(str(src_lt))
@@ -949,25 +861,26 @@ class ForceFieldManager:
             angle_classes = self._get_oplsaa_angle_classes(atom_types, class_mappings)
             dihedral_classes = self._get_oplsaa_dihedral_classes(atom_types, class_mappings)
             improper_classes = self._get_oplsaa_improper_classes(atom_types, class_mappings)
+            for cls in l_classes.values():
+                bond_classes.add(cls["bond"])
+                angle_classes.add(cls["angle"])
+                dihedral_classes.add(cls["dihedral"])
+                improper_classes.add(cls["improper"])
 
             logger.info(f"  Bond classes: {sorted(bond_classes)}")
             logger.info(f"  Angle classes: {sorted(angle_classes)}")
             logger.info(f"  Dihedral classes: {sorted(dihedral_classes)}")
 
-            # Step 4: Write filtered output
+            # Step 3: Write filtered output
             with open(dst_lt, 'w') as f:
                 # Header
                 f.write(f"# {ff_name} Force Field Subset\n")
                 f.write(f"# Generated by AutoPoly from {src_lt.name}\n")
-                f.write(f"# Atom types used: {', '.join(str(t) for t in sorted(atom_types))}\n")
-                f.write(f"# Total atom types: {len(atom_types)}\n\n")
+                type_list = [str(t) for t in sorted(atom_types)] + l_types
+                f.write(f"# Atom types used: {', '.join(type_list)}\n")
+                f.write(f"# Total atom types: {len(type_list)}\n\n")
 
-                # For LOPLS, import the base OPLSAA force field first
-                if self.force_field == "lopls":
-                    f.write('import "oplsaa2024.lt"  # Base OPLS-AA force field\n\n')
-                    f.write("OPLSAA {\n\n")  # Augment OPLSAA with LOPLS parameters
-                else:
-                    f.write(f"{ff_name} {{\n\n")
+                f.write(f"{ff_name} {{\n\n")
 
                 # Write replace{} rules for used types
                 f.write("  # Atom type expansion rules\n")
@@ -993,6 +906,9 @@ class ForceFieldManager:
                     if self._oplsaa_type_matches_line(line, atom_types):
                         f.write(f"    {line}\n")
                         charges_count += 1
+                for t, q in self._lopls_type_charges(l_types).items():
+                    f.write(f"    set type @atom:{t} charge {q}  # L-OPLS\n")
+                    charges_count += 1
                 f.write("  } # End of charges\n\n")
                 logger.info(f"  Charges: {charges_count} (from {len(sections['charges'])})")
 
@@ -1016,104 +932,36 @@ class ForceFieldManager:
                 f.write("  } # End of pair_coeffs\n\n")
                 logger.info(f"  Pair coeffs: {pair_count} (from {len(sections['pair_coeffs'])})")
 
-                # Write filtered Bond Coeffs
-                f.write("  write_once(\"In Settings\") {\n")
-                bond_coeff_count = 0
-                kept_bonds: Set[str] = set()
-                for line in sections['bond_coeffs']:
-                    if self._oplsaa_bond_coeff_matches(line, bond_classes):
-                        # Extract bond name for later filtering of bond defs
-                        if '@bond:' in line:
-                            bond_name = line.split('@bond:')[1].split()[0]
-                            kept_bonds.add(bond_name)
+                # Bonded terms: keep the "By Type" rules that can match the
+                # used classes, and the coefficients of exactly those rules.
+                classes = {"bond": bond_classes, "angle": angle_classes,
+                           "dihedral": dihedral_classes, "improper": improper_classes}
+                improper_header = sections.get(
+                    'improper_header', 'Data Impropers By Type (cenIsortJKL.py)')
+                for kind in ("bond", "angle", "dihedral", "improper"):
+                    defs = [line for line in sections[f'{kind}_defs']
+                            if self._oplsaa_def_matches(line, kind, classes[kind])]
+                    names = {self._oplsaa_term_name(line, kind) for line in defs}
+                    coeffs = [line for line in sections[f'{kind}_coeffs']
+                              if self._oplsaa_term_name(line, kind) in names]
+                    f.write("  write_once(\"In Settings\") {\n")
+                    for line in coeffs:
                         f.write(f"    {line}\n")
-                        bond_coeff_count += 1
-                f.write("  } # End of bond_coeffs\n\n")
-                logger.info(f"  Bond coeffs: {bond_coeff_count} (from {len(sections['bond_coeffs'])})")
-
-                # Write filtered Bond defs
-                f.write("  write_once(\"Data Bonds By Type\") {\n")
-                bond_def_count = 0
-                for line in sections['bond_defs']:
-                    if self._oplsaa_bond_def_matches(line, bond_classes):
+                    f.write(f"  }} # End of {kind}_coeffs\n\n")
+                    header = (improper_header if kind == "improper"
+                              else f"Data {kind.capitalize()}s By Type")
+                    f.write(f"  write_once(\"{header}\") {{\n")
+                    for line in defs:
                         f.write(f"    {line}\n")
-                        bond_def_count += 1
-                f.write("  } # End of bond defs\n\n")
-                logger.info(f"  Bond defs: {bond_def_count} (from {len(sections['bond_defs'])})")
+                    f.write(f"  }} # End of {kind} defs\n\n")
+                    logger.info(f"  {kind.capitalize()}s: {len(coeffs)} coeffs, "
+                                f"{len(defs)} defs (from {len(sections[f'{kind}_defs'])})")
 
-                # Write filtered Angle Coeffs
-                f.write("  write_once(\"In Settings\") {\n")
-                angle_coeff_count = 0
-                kept_angles: Set[str] = set()
-                for line in sections['angle_coeffs']:
-                    if self._oplsaa_angle_coeff_matches(line, angle_classes):
-                        if '@angle:' in line:
-                            angle_name = line.split('@angle:')[1].split()[0]
-                            kept_angles.add(angle_name)
-                        f.write(f"    {line}\n")
-                        angle_coeff_count += 1
-                f.write("  } # End of angle_coeffs\n\n")
-                logger.info(f"  Angle coeffs: {angle_coeff_count} (from {len(sections['angle_coeffs'])})")
-
-                # Write filtered Angle defs
-                f.write("  write_once(\"Data Angles By Type\") {\n")
-                angle_def_count = 0
-                for line in sections['angle_defs']:
-                    if self._oplsaa_angle_def_matches(line, angle_classes):
-                        f.write(f"    {line}\n")
-                        angle_def_count += 1
-                f.write("  } # End of angle defs\n\n")
-                logger.info(f"  Angle defs: {angle_def_count} (from {len(sections['angle_defs'])})")
-
-                # Write filtered Dihedral Coeffs
-                f.write("  write_once(\"In Settings\") {\n")
-                dihedral_coeff_count = 0
-                kept_dihedrals: Set[str] = set()
-                for line in sections['dihedral_coeffs']:
-                    if self._oplsaa_dihedral_coeff_matches(line, dihedral_classes):
-                        if '@dihedral:' in line:
-                            dihedral_name = line.split('@dihedral:')[1].split()[0]
-                            kept_dihedrals.add(dihedral_name)
-                        f.write(f"    {line}\n")
-                        dihedral_coeff_count += 1
-                f.write("  } # End of dihedral_coeffs\n\n")
-                logger.info(f"  Dihedral coeffs: {dihedral_coeff_count} (from {len(sections['dihedral_coeffs'])})")
-
-                # Write filtered Dihedral defs
-                f.write("  write_once(\"Data Dihedrals By Type\") {\n")
-                dihedral_def_count = 0
-                for line in sections['dihedral_defs']:
-                    if self._oplsaa_dihedral_def_matches(line, dihedral_classes):
-                        f.write(f"    {line}\n")
-                        dihedral_def_count += 1
-                f.write("  } # End of dihedral defs\n\n")
-                logger.info(f"  Dihedral defs: {dihedral_def_count} (from {len(sections['dihedral_defs'])})")
-
-                # Write filtered Improper Coeffs
-                f.write("  write_once(\"In Settings\") {\n")
-                improper_coeff_count = 0
-                for line in sections['improper_coeffs']:
-                    if self._oplsaa_improper_coeff_matches(line, improper_classes):
-                        f.write(f"    {line}\n")
-                        improper_coeff_count += 1
-                f.write("  } # End of improper_coeffs\n\n")
-                logger.info(f"  Improper coeffs: {improper_coeff_count} (from {len(sections['improper_coeffs'])})")
-
-                # Write filtered Improper defs
-                improper_header = sections.get('improper_header', 'Data Impropers By Type (cenIsortJKL.py)')
-                f.write(f"  write_once(\"{improper_header}\") {{\n")
-                improper_def_count = 0
-                for line in sections['improper_defs']:
-                    if self._oplsaa_improper_def_matches(line, improper_classes):
-                        f.write(f"    {line}\n")
-                        improper_def_count += 1
-                f.write("  } # End of improper defs\n\n")
-                logger.info(f"  Improper defs: {improper_def_count} (from {len(sections['improper_defs'])})")
-
-                if self.force_field == "lopls":
-                    f.write("}  # OPLSAA (with LOPLS extensions)\n")
-                else:
-                    f.write(f"}}  # {ff_name}\n")
+                f.write(f"}}  # {ff_name}\n")
+                if lopls_lt is not None:
+                    f.write(f"\n# L-OPLS additions from {lopls_lt.name} "
+                            f"(types used: {', '.join(l_types) or 'none'})\n")
+                    f.write(self._lopls_additions(lopls_lt, l_types, classes))
 
             # Calculate file size reduction
             original_size = src_lt.stat().st_size
@@ -1123,13 +971,94 @@ class ForceFieldManager:
             logger.info(f"  Successfully created {dst_lt.name} subset")
             logger.info(f"  File size: {original_size} -> {subset_size} bytes ({reduction:.1f}% reduction)")
 
-            # For LOPLS, also copy the base oplsaa2024.lt if needed
-            if base_lt and base_lt.exists():
-                shutil.copy(base_lt, Path(self.path_cwd) / base_lt.name)
-                logger.info(f"  Copied dependency: {base_lt.name}")
-
         except Exception as e:
             raise WorkflowError(f"Error in make_oplsaa_lt_subset: {str(e)}") from e
+
+    @staticmethod
+    def _lopls_type_classes(lopls_lt: Optional[Path], l_types: List[str]) -> Dict[str, Dict[str, str]]:
+        """Bonded classes of the L-OPLS types, from the replace{} lines of loplsaa.lt."""
+        if lopls_lt is None:
+            raise GenerationError(
+                f"Atom types {l_types} are not OPLS-AA types; L-OPLS types need "
+                "force_field='lopls'")
+        pattern = re.compile(
+            r"replace\{\s*@atom:(\S+)\s+@atom:\S+?_b(\S+?)_a(\S+?)_d(\S+?)_i(\S+?)\s*\}")
+        known = {m[1]: dict(zip(("bond", "angle", "dihedral", "improper"), m.groups()[1:]))
+                 for m in pattern.finditer(Path(lopls_lt).read_text())}
+        missing = [t for t in l_types if t not in known]
+        if missing:
+            raise GenerationError(f"L-OPLS types {missing} are not defined in {lopls_lt}")
+        return {t: known[t] for t in l_types}
+
+    def _lopls_type_charges(self, l_types: List[str]) -> Dict[str, float]:
+        """
+        Charges of the L-OPLS types, from the charge table of the L-OPLS
+        typer (``lopls_lt_dict.pkl``, written by tools/generate_opls_fdefn.py)
+        rather than the "In Charges" block of loplsaa.lt, which lists the
+        diol O (169L) under 227L and the uracil C6 (324L) under 381L.
+        """
+        if not l_types:
+            return {}
+        fdefn = FORCE_FIELD_REGISTRY["lopls"]["fdefn"]
+        pkl = Path(self.path_master) / "rdlt_data" / fdefn.replace(".fdefn", "_dict.pkl")
+        with open(pkl, "rb") as fh:
+            table = pickle.load(fh)
+        missing = [t for t in l_types if f"@atom:{t}" not in table]
+        if missing:
+            raise GenerationError(f"No L-OPLS charges for {missing} in {pkl.name}")
+        return {t: table[f"@atom:{t}"] for t in l_types}
+
+    _TERM_DEF = re.compile(r"^\s*@(bond|angle|dihedral|improper):(\S+)\s+@atom:")
+    _TERM_COEFF = re.compile(r"^\s*(bond|angle|dihedral|improper)_coeff\s+@\1:(\S+)")
+
+    def _lopls_additions(self, lopls_lt: Path, l_types: List[str],
+                         classes: Dict[str, Set[str]]) -> str:
+        """
+        The part of loplsaa.lt that a system with the L types ``l_types``
+        and the bonded ``classes`` needs, filtered like the OPLS-AA subset.
+
+        Dropped: the import of oplsaa2024.lt (the subset above defines
+        OPLSAA), the "In Charges" block (see _lopls_type_charges), the
+        deprecation-warning file, every line naming an unused L type
+        (masses, replace{}, pair_coeff) and the "By Type" rules that cannot
+        match the used classes, with their coefficients.  The kept rules
+        follow the OPLS-AA ones, so they take precedence (moltemplate uses
+        the last matching rule), as when loplsaa.lt imports oplsaa2024.lt.
+        """
+        text = Path(lopls_lt).read_text()
+        unused = set(re.findall(r"replace\{\s*@atom:(\S+)\s", text)) - set(l_types)
+        drop = ('write_once("In Charges")', 'write_once("WARNING_PLEASE_USE')
+        lines, depth, skipping = [], 0, False
+        for line in text.splitlines():
+            stripped = line.strip()
+            if not skipping and stripped.startswith("import ") and "oplsaa" in stripped:
+                continue
+            if not skipping and any(stripped.startswith(d) for d in drop):
+                skipping, depth = True, 0
+            if skipping:
+                depth += line.count("{") - line.count("}")
+                if depth <= 0 and "}" in line:
+                    skipping = False
+                continue
+            lines.append(line)
+
+        kept_terms = set()
+        for line in lines:
+            m = self._TERM_DEF.match(line)
+            if m and self._oplsaa_def_matches(line, m[1], classes[m[1]]):
+                kept_terms.add((m[1], m[2]))
+
+        out = []
+        for line in lines:
+            named = {tok.split("_")[0] for tok in re.findall(r"@atom:([^\s}]+)", line)
+                     if "*" not in tok}
+            if named & unused:
+                continue
+            m = self._TERM_DEF.match(line) or self._TERM_COEFF.match(line)
+            if m and (m[1], m[2]) not in kept_terms:
+                continue
+            out.append(line)
+        return "\n".join(out) + "\n"
 
     def _parse_oplsaa_lt_sections(self, oplsaa_file: str) -> Dict[str, List[str]]:
         """Parse oplsaa.lt file into sections.
@@ -1367,155 +1296,33 @@ class ForceFieldManager:
                 pass
         return False
 
-    def _oplsaa_bond_coeff_matches(self, line: str, bond_classes: Set[str]) -> bool:
-        """Check if a bond_coeff line references used bond classes.
+    _OPLSAA_FIELD = {"bond": "b", "angle": "a", "dihedral": "d", "improper": "i"}
 
-        Format: bond_coeff @bond:CT_HC 340.00 1.090
+    def _oplsaa_def_matches(self, line: str, kind: str, classes: Set[str]) -> bool:
         """
-        if '@bond:' in line:
-            bond_name = line.split('@bond:')[1].split()[0]
-            # Bond name format: CLASS1_CLASS2
-            parts = bond_name.split('_')
-            if len(parts) >= 2:
-                # Check if both classes are in our set
-                return parts[0] in bond_classes and parts[1] in bond_classes
-        return False
+        Whether a "Data <kind>s By Type" rule can match atoms of the used classes.
 
-    def _oplsaa_bond_def_matches(self, line: str, bond_classes: Set[str]) -> bool:
-        """Check if a bond definition line references used bond classes.
-
-        Format: @bond:CT_HC @atom:*_bCT*_a*_d*_i* @atom:*_bHC*_a*_d*_i*
+        Each @atom pattern of the rule (e.g. ``*_b*_a*_dC?*_i*``) carries a
+        glob for the class field of its kind ("C?*": a C class such as CT or
+        CA; "??*": any); moltemplate matches these globs against the full
+        type names, so the same glob semantics are used here.  (An exact
+        comparison used to drop every rule with a partial wildcard, e.g. the
+        HC-CT-OS-C torsion of all ethers.)
         """
-        parts = line.split('@atom:')
-        if len(parts) >= 3:
-            # Extract bond classes from atom patterns
-            for part in parts[1:3]:
-                # Find the _b<CLASS>* pattern
-                if '_b' in part:
-                    idx = part.find('_b')
-                    end_idx = part.find('*', idx)
-                    if end_idx == -1:
-                        end_idx = part.find('_', idx + 2)
-                    if end_idx == -1:
-                        end_idx = len(part)
-                    bond_class = part[idx+2:end_idx]
-                    if bond_class not in bond_classes:
-                        return False
-            return True
-        return False
+        letter = self._OPLSAA_FIELD[kind]
+        globs = [
+            (re.search(rf"_{letter}([^_\s]*)", part) or [None, "*"])[1]
+            for part in line.split("@atom:")[1:]
+        ]
+        return bool(globs) and all(
+            any(fnmatch.fnmatchcase(c, g) for c in classes) for g in globs
+        )
 
-    def _oplsaa_angle_coeff_matches(self, line: str, angle_classes: Set[str]) -> bool:
-        """Check if an angle_coeff line references used angle classes.
-
-        Format: angle_coeff @angle:CT_CT_CT 58.35 112.70
-        """
-        if '@angle:' in line:
-            angle_name = line.split('@angle:')[1].split()[0]
-            # Angle name format: CLASS1_CLASS2_CLASS3
-            parts = angle_name.split('_')
-            if len(parts) >= 3:
-                return all(p in angle_classes for p in parts[:3])
-        return False
-
-    def _oplsaa_angle_def_matches(self, line: str, angle_classes: Set[str]) -> bool:
-        """Check if an angle definition line references used angle classes.
-
-        Format: @angle:CT_CT_CT @atom:*_b*_aCT*_d*_i* @atom:*_b*_aCT*_d*_i* @atom:*_b*_aCT*_d*_i*
-        """
-        parts = line.split('@atom:')
-        if len(parts) >= 4:
-            # Extract angle classes from atom patterns
-            for part in parts[1:4]:
-                # Find the _a<CLASS>* pattern
-                if '_a' in part:
-                    idx = part.find('_a')
-                    end_idx = part.find('*', idx)
-                    if end_idx == -1:
-                        end_idx = part.find('_', idx + 2)
-                    if end_idx == -1:
-                        end_idx = len(part)
-                    angle_class = part[idx+2:end_idx]
-                    if angle_class not in angle_classes:
-                        return False
-            return True
-        return False
-
-    def _oplsaa_dihedral_coeff_matches(self, line: str, dihedral_classes: Set[str]) -> bool:
-        """Check if a dihedral_coeff line references used dihedral classes.
-
-        Format: dihedral_coeff @dihedral:CT_CT_CT_CT opls 0.650 -0.250 0.670 0.0
-        Also handles wildcards like €€ which match any class.
-        """
-        if '@dihedral:' in line:
-            dihedral_name = line.split('@dihedral:')[1].split()[0]
-            # Dihedral name format: CLASS1_CLASS2_CLASS3_CLASS4
-            parts = dihedral_name.split('_')
-            if len(parts) >= 4:
-                # Check each part - €€ or ?? are wildcards
-                for p in parts[:4]:
-                    if p not in ('€€', '??', '') and p not in dihedral_classes:
-                        return False
-                return True
-        return False
-
-    def _oplsaa_dihedral_def_matches(self, line: str, dihedral_classes: Set[str]) -> bool:
-        """Check if a dihedral definition line references used dihedral classes.
-
-        Format: @dihedral:€€_CT_CT_€€ @atom:*_b*_a*_d??*_i* @atom:*_b*_a*_dCT*_i* ...
-        Wildcards ?? match any class.
-        """
-        parts = line.split('@atom:')
-        if len(parts) >= 5:
-            # Check each atom pattern for dihedral class
-            for part in parts[1:5]:
-                # Find the _d<CLASS>* pattern
-                if '_d' in part:
-                    idx = part.find('_d')
-                    end_idx = part.find('*', idx)
-                    if end_idx == -1:
-                        end_idx = part.find('_', idx + 2)
-                    if end_idx == -1:
-                        end_idx = len(part)
-                    dihedral_class = part[idx+2:end_idx]
-                    # ?? is a wildcard
-                    if dihedral_class not in ('??', '') and dihedral_class not in dihedral_classes:
-                        return False
-            return True
-        return False
-
-    def _oplsaa_improper_coeff_matches(self, line: str, improper_classes: Set[str]) -> bool:
-        """Check if an improper_coeff line references used improper classes."""
-        if '@improper:' in line:
-            improper_name = line.split('@improper:')[1].split()[0]
-            parts = improper_name.split('_')
-            if len(parts) >= 4:
-                for p in parts[:4]:
-                    if p not in ('€€', '??', '*', '') and p not in improper_classes:
-                        return False
-                return True
-        return False
-
-    def _oplsaa_improper_def_matches(self, line: str, improper_classes: Set[str]) -> bool:
-        """Check if an improper definition line references used improper classes."""
-        parts = line.split('@atom:')
-        if len(parts) >= 5:
-            for part in parts[1:5]:
-                if '_i' in part:
-                    idx = part.find('_i')
-                    end_idx = part.find('*', idx)
-                    if end_idx == -1:
-                        end_idx = part.find('_', idx + 2)
-                    if end_idx == -1:
-                        end_idx = len(part)
-                    improper_class = part[idx+2:end_idx]
-                    if improper_class not in ('??', '*', '') and improper_class not in improper_classes:
-                        return False
-            return True
-        return False
-
-    def _build_compass_bond_graph(self, filepath: str) -> Dict[str, Tuple[str, List[str]]]:
-        """Build a bond connectivity graph from a COMPASS monomer .lt file."""
-        return parse_bond_graph(filepath)
+    @staticmethod
+    def _oplsaa_term_name(line: str, kind: str) -> Optional[str]:
+        """The @bond:/@angle:/... name of a coeff or "By Type" line."""
+        tag = f"@{kind}:"
+        return line.split(tag, 1)[1].split()[0] if tag in line else None
 
     def _parse_compass_lt_sections(self, compass_file: str) -> Dict[str, List[str]]:
         """Parse compass_published.lt file into sections."""
@@ -1618,303 +1425,38 @@ class ForceFieldManager:
 
         return sections
 
-    def _extract_compass_core_types(self, full_types: Set[str]) -> Set[str]:
-        """Extract core pair types from full COMPASS atom types.
+    @staticmethod
+    def _compass_simple_name(line: str) -> Optional[str]:
+        """First @atom name on a replace{} or Data Masses line ("c4")."""
+        match = re.search(r'@atom:(\S+)', line)
+        return match.group(1) if match else None
 
-        COMPASS types are like *~pc4~b*~a*~d*~i* where 'pc4' is the core pair type.
+    @staticmethod
+    def _compass_full_names(replace_block: List[str]) -> Dict[str, str]:
+        """Map simple COMPASS type names to the full names of replace{}.
 
-        Args:
-            full_types: Set of full COMPASS atom type strings
-
-        Returns:
-            Set of core pair types (e.g., {'c4', 'o2e', 'h1'})
+        "@atom:c41o @atom:c41o~pc41o~bc4~ac4~dc4~ic4" maps c41o to
+        c41o~pc41o~bc4~ac4~dc4~ic4 (pair, bond, angle, dihedral and
+        improper classes).
         """
-        core_types = set()
-        for full_type in full_types:
-            # Parse ~p<type>~ pattern
-            if '~p' in full_type:
-                parts = full_type.split('~')
-                for part in parts:
-                    if part.startswith('p') and len(part) > 1:
-                        core_types.add(part[1:])  # Remove 'p' prefix
-            else:
-                # Simple type without ~ notation
-                core_types.add(full_type)
-        return core_types
-
-    def _extract_compass_class_mappings(self, replace_block: List[str], core_types: Set[str]) -> Dict[str, Dict[str, str]]:
-        """Extract class mappings from COMPASS replace{} block.
-
-        COMPASS replace{} content (after 'replace{' and '}' stripped):
-        @atom:h1o @atom:h1o~ph1o~bh1~ah1~dh1~ih1
-
-        This means h1o has: pair=h1o, bond=h1, angle=h1, dihedral=h1, improper=h1
-
-        Args:
-            replace_block: List of replace{} content (e.g., "@atom:h1o @atom:h1o~ph1o~...")
-            core_types: Set of core types used (e.g., {'c4', 'h1o'})
-
-        Returns:
-            Dict mapping simple type -> {pair, bond, angle, dihedral, improper}
-        """
-        mappings = {}
+        full_names = {}
         for line in replace_block:
-            # Parse: @atom:h1o @atom:h1o~ph1o~bh1~ah1~dh1~ih1
-            parts = line.split('@atom:')
-            if len(parts) >= 3:
-                simple_type = parts[1].split()[0].strip()
-                if simple_type in core_types:
-                    extended = parts[2].strip()
-                    # Remove trailing } if present
-                    extended = extended.rstrip('}').strip()
-                    # Parse ~p..~b..~a..~d..~i.. format
-                    class_map = {}
-                    ext_parts = extended.split('~')
-                    for p in ext_parts:
-                        if p.startswith('p') and len(p) > 1:
-                            class_map['pair'] = p[1:]
-                        elif p.startswith('b') and len(p) > 1:
-                            class_map['bond'] = p[1:]
-                        elif p.startswith('a') and len(p) > 1:
-                            class_map['angle'] = p[1:]
-                        elif p.startswith('d') and len(p) > 1:
-                            class_map['dihedral'] = p[1:]
-                        elif p.startswith('i') and len(p) > 1:
-                            class_map['improper'] = p[1:]
-                    if class_map:
-                        mappings[simple_type] = class_map
-        return mappings
+            names = re.findall(r'@atom:(\S+)', line)
+            if len(names) == 2:
+                full_names[names[0]] = names[1]
+        return full_names
 
-    def _get_compass_bond_classes(self, core_types: Set[str], class_mappings: Dict) -> Set[str]:
-        """Get bond classes for all used core types."""
-        bond_classes = set()
-        for core in core_types:
-            if core in class_mappings and 'bond' in class_mappings[core]:
-                bond_classes.add(class_mappings[core]['bond'])
-            else:
-                # Default: bond class = core type
-                bond_classes.add(core)
-        return bond_classes
+    @staticmethod
+    def _compass_patterns_match(line: str, used_full_names: List[str]) -> bool:
+        """True if every @atom pattern on the line matches a used type.
 
-    def _get_compass_angle_classes(self, core_types: Set[str], class_mappings: Dict) -> Set[str]:
-        """Get angle classes for all used core types."""
-        angle_classes = set()
-        for core in core_types:
-            if core in class_mappings and 'angle' in class_mappings[core]:
-                angle_classes.add(class_mappings[core]['angle'])
-            else:
-                angle_classes.add(core)
-        return angle_classes
-
-    def _get_compass_dihedral_classes(self, core_types: Set[str], class_mappings: Dict) -> Set[str]:
-        """Get dihedral classes for all used core types."""
-        dihedral_classes = set()
-        for core in core_types:
-            if core in class_mappings and 'dihedral' in class_mappings[core]:
-                dihedral_classes.add(class_mappings[core]['dihedral'])
-            else:
-                dihedral_classes.add(core)
-        return dihedral_classes
-
-    def _get_compass_improper_classes(self, core_types: Set[str], class_mappings: Dict) -> Set[str]:
-        """Get improper classes for all used core types."""
-        improper_classes = set()
-        for core in core_types:
-            if core in class_mappings and 'improper' in class_mappings[core]:
-                improper_classes.add(class_mappings[core]['improper'])
-            else:
-                improper_classes.add(core)
-        return improper_classes
-
-    def _compass_replace_matches(self, line: str, core_types: Set[str]) -> bool:
-        """Check if a replace{} line involves used core types."""
-        # Replace lines look like: @atom:c4 @atom:*~pc4~b*~a*~d*~i*
-        for core in core_types:
-            if f"@atom:{core}" in line or f"~p{core}~" in line:
-                return True
-        return False
-
-    def _compass_type_matches(self, line: str, core_types: Set[str]) -> bool:
-        """Check if a COMPASS line references used core types.
-
-        Handles both simple types (e.g., @atom:c4 in masses) and
-        extended types (e.g., @atom:*~pc4~b*~a*~d*~i* in pair_coeffs).
+        Patterns are matched against full type names with shell-style
+        wildcards, as moltemplate does ("@atom:*~p*~bc4~ac4~d*~i*").  A
+        definition whose patterns each match some used type may apply to
+        the system; the others cannot and are dropped.
         """
-        for core in core_types:
-            # Match extended format with ~p prefix
-            if f"~p{core}~" in line:
-                return True
-            # Match simple type format (used in masses)
-            if f"@atom:{core} " in line or f"@atom:{core}\t" in line or line.endswith(f"@atom:{core}"):
-                return True
-        return False
-
-    def _compass_bond_matches_v2(self, line: str, bond_classes: Set[str]) -> bool:
-        """Check if a COMPASS bond line references used bond classes."""
-        # Need both atom types to match their bond class
-        parts = line.split('@atom:')
-        match_count = 0
-        for part in parts[1:]:  # Skip first split part
-            for bc in bond_classes:
-                if f"~b{bc}~" in part:
-                    match_count += 1
-                    break
-        return match_count >= 2
-
-    def _compass_angle_matches_v2(self, line: str, angle_classes: Set[str]) -> bool:
-        """Check if a COMPASS angle line references used angle classes."""
-        parts = line.split('@atom:')
-        match_count = 0
-        for part in parts[1:]:
-            for ac in angle_classes:
-                if f"~a{ac}~" in part:
-                    match_count += 1
-                    break
-        return match_count >= 3
-
-    def _compass_dihedral_matches_v2(self, line: str, dihedral_classes: Set[str]) -> bool:
-        """Check if a COMPASS dihedral line references used dihedral classes."""
-        parts = line.split('@atom:')
-        match_count = 0
-        for part in parts[1:]:
-            for dc in dihedral_classes:
-                if f"~d{dc}~" in part:
-                    match_count += 1
-                    break
-        return match_count >= 4
-
-    def _compass_improper_matches_v2(self, line: str, improper_classes: Set[str]) -> bool:
-        """Check if a COMPASS improper line references used improper classes."""
-        parts = line.split('@atom:')
-        match_count = 0
-        for part in parts[1:]:
-            for ic in improper_classes:
-                if f"~i{ic}~" in part:
-                    match_count += 1
-                    break
-        return match_count >= 4
-
-    def _compass_charge_matches_v2(self, line: str, bond_classes: Set[str]) -> bool:
-        """Check if a COMPASS charge by bond line references used bond classes."""
-        # Charge by bond uses bond classes
-        parts = line.split('@atom:')
-        match_count = 0
-        for part in parts[1:]:
-            for bc in bond_classes:
-                if f"~b{bc}~" in part:
-                    match_count += 1
-                    break
-        return match_count >= 2
-
-
-    # Alkyl atom types: CH3 (methyl), CH2 (methylene), CH (methine)
-    ALKYL_ATOM_TYPES = {80, 81, 82}
-
-    def _is_alkyl_dihedral(self, line: str) -> bool:
-        """
-        Check if a line contains an alkyl dihedral specification.
-
-        Args:
-            line: The line to check
-
-        Returns:
-            bool: True if the line specifies a dihedral with all alkyl atoms
-        """
-        if '@dihedral:' not in line:
-            return False
-
-        try:
-            dihedral_spec = line.split("@dihedral:")[1].split()[0]
-            atom_types = [int(x) for x in dihedral_spec.split('-')]
-            return all(atom in self.ALKYL_ATOM_TYPES for atom in atom_types)
-        except (IndexError, ValueError):
-            return False
-
-    def _write_modified_dihedral_line(self, write_f, line: str) -> None:
-        """
-        Write a modified dihedral coefficient line for alkyl chains.
-
-        Args:
-            write_f: File object to write to
-            line: Original line containing dihedral specification
-        """
-        dihedral_spec = line.split("@dihedral:")[1].split()[0]
-        atom_types = [int(x) for x in dihedral_spec.split('-')]
-
-        write_f.write("dihedral_coeff @dihedral:")
-        write_f.write('-'.join(str(x) for x in atom_types))
-        write_f.write(" opls")
-
-        if hasattr(self, 'ff_modify_dihedral'):
-            write_f.write(" " + " ".join(str(x) for x in self.ff_modify_dihedral))
-        write_f.write("\n")
-
-    def FFmodify_alkyl_dihedral_oplsaa(self) -> None:
-        """
-        Modifies alkyl dihedral coefficients in the OPLS-AA force field.
-
-        This method modifies the dihedral coefficients for alkyl chains (CH3-CH2-CH2-CH3
-        and similar) in the generated oplsaa.lt file. The modification uses custom
-        dihedral parameters stored in the ff_modify_dihedral attribute.
-
-        The process:
-        1. Reads the generated oplsaa.lt file
-        2. Identifies dihedral coefficients for alkyl chains (atom types 80, 81, 82)
-        3. Replaces them with modified parameters
-        4. Writes the modified file back
-
-        Alkyl atom types:
-        - 80: CH3 (methyl)
-        - 81: CH2 (methylene)
-        - 82: CH (methine)
-
-        Raises:
-            SystemExit: If oplsaa.lt file cannot be opened or modification fails
-
-        Note:
-            The ff_modify_dihedral attribute should contain 4 dihedral coefficients
-            in the format [K1, K2, K3, K4] in units of kcal/mol.
-        """
-        input_file = Path(self.path_cwd) / "oplsaa.lt"
-        output_file = Path(self.path_cwd) / "oplsaa_tmp.lt"
-
-        if not input_file.exists():
-            raise GenerationError(f"oplsaa.lt file cannot open: {input_file}")
-
-        logger.info("Start modifying alkyl dihedral coefficients")
-
-        try:
-            with open(input_file, 'r') as read_f, open(output_file, 'w') as write_f:
-                for line in read_f:
-                    stripped = line.strip()
-                    words = stripped.split()
-
-                    # Handle write_once block start
-                    if words and words[0] == 'write_once("In':
-                        write_f.write(stripped + "\n")
-                        next_line = next(read_f).strip()
-                        next_words = next_line.split()
-
-                        if next_words and next_words[0] == "dihedral_coeff":
-                            if self._is_alkyl_dihedral(next_line):
-                                self._write_modified_dihedral_line(write_f, next_line)
-                            else:
-                                write_f.write(next_line + "\n")
-                        else:
-                            write_f.write(next_line + "\n")
-                        continue
-
-                    # Handle lines inside dihedral_coeff block
-                    if words and words[0] == "dihedral_coeff":
-                        if self._is_alkyl_dihedral(stripped):
-                            self._write_modified_dihedral_line(write_f, stripped)
-                        else:
-                            write_f.write(stripped + "\n")
-                    else:
-                        write_f.write(stripped + "\n")
-
-            # Replace original file with modified version
-            shutil.move(str(output_file), str(input_file))
-
-        except Exception as e:
-            raise WorkflowError(f"Error modifying alkyl dihedral coefficients: {str(e)}") from e
+        patterns = re.findall(r'@atom:(\S+)', line.split('#', 1)[0])
+        return bool(patterns) and all(
+            any(fnmatch.fnmatchcase(name, pattern) for name in used_full_names)
+            for pattern in patterns
+        )

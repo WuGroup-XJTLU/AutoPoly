@@ -42,6 +42,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 from rdkit import Chem
+from rdkit.Chem import AllChem, rdMolTransforms
 
 from ..core.system import logger
 from ..core.exceptions import GenerationError
@@ -52,8 +53,19 @@ from ..mc import (
     MonomerTemplate,
     calculate_box_size,
 )
+from ..mc.chain_growth import (
+    DEFAULT_CONTACT_SCALE,
+    VDW_RADII,
+    _ChainAtoms,
+    grow_chain_deterministic,
+    junction_ready,
+    junction_transform,
+    rotation_matrix_to_axis_angle,
+)
 from ..monomers.monomer_generator import (
     GEOM_MAP_PROP,
+    LEFT_CONN_MAP,
+    RIGHT_CONN_MAP,
     BackboneAligner,
     ChainBuilder,
     ChainSplitter,
@@ -75,6 +87,387 @@ GEOM_MAP_BASE = 1_000_000
 # Retry budget for MC chain growth before deterministic fallback
 MAX_CHAIN_RETRIES = 5
 
+# Atom property (JSON list of unit vectors) carrying the open valences of a
+# connection atom -- the directions of the bonds cut at its "[*]" -- from
+# the capped fragment embedding through to geometry.json.
+OPEN_VALENCE_PROP = "_geom_open_valence"
+
+
+class _CappedConformerGenerator(ConformerGenerator):
+    """
+    ETKDG embedding of a chain fragment with its cut bonds capped.
+
+    ChainSplitter embeds each monomer fragment after removing the "[*]"
+    dummies, leaving each connection atom with a vacant valence that the
+    embedding ignores: the connection atom often came out flattened (its
+    three remaining bonds nearly coplanar), and nothing recorded where the
+    removed bond pointed.  Here every open valence of a connection atom
+    (atoms carrying the LEFT/RIGHT connection map numbers) is capped with a
+    methyl group -- a stand-in for the neighboring monomer's backbone atom
+    -- for the embedding, so the connection atom gets its proper
+    tetrahedral/trigonal geometry and the side groups are embedded away
+    from the neighbor; the caps are then dropped again and the cap
+    directions kept as the atom property OPEN_VALENCE_PROP.
+
+    The fragment's backbone torsions (single, non-ring bonds on the path
+    between the caps; for a chain end, from its cap to the chain-end atom)
+    are set to anti (180 deg).  Otherwise each variant kept the random ETKDG
+    backbone torsion between its two open valences -- often near eclipsed
+    -- and since every copy of a variant repeats it, chains folded back onto
+    themselves whatever the junction torsions.
+
+    With ``coil=True`` (MC chain growth) one rotatable backbone torsion is
+    set to COIL_TORSION (150 deg) instead when the all-anti backbone leaves
+    the two open valences antiparallel -- every vinyl monomer, whose two
+    backbone atoms put consecutive junction bonds parallel: a chain of such
+    copies is a straight crankshaft whatever its junction torsions, so
+    random junction torsions could not coil it.  150 deg turns consecutive
+    junction bonds by ~28 deg; gauche (60 deg) coils more but left no room
+    for the side groups of PMMA-like monomers (MC growth failed).
+
+    A backbone torsion keeps anti only if that leaves no two atoms of the
+    capped fragment (three or more bonds apart) overlapping by the chain
+    growth criterion (DEFAULT_CONTACT_SCALE of the van der Waals contact
+    distance); otherwise it takes the first overlap-free value of
+    BACKBONE_TORSIONS. (In bisphenol A, anti aryl-C(CH3)2 torsions put a
+    ring H 0.5 A from a methyl H.)
+
+    Each embedded conformer of the capped fragment is relaxed with MMFF94
+    (UFF where MMFF94 has no parameters) before its backbone torsions are
+    set: ETKDG alone leaves bond angles several degrees off (C-C-C and
+    C-O-C from 104 to 118 deg), the open valences (cap directions) inherit
+    those errors, and junction angles followed them -- up to 124 deg at a
+    PEO ether O, depending on the RDKit version's embedding.
+
+    Several conformers are embedded; conformers without overlaps are
+    preferred, and for a fragment with two connection atoms the one whose
+    copies join best is kept (largest atom clearance
+    over the junction torsions, joined to itself and to its mirror image as
+    in isotactic and syndiotactic chains).  Identical fragments (same atoms,
+    bonds and connection marks in the same order) are embedded once.
+    """
+
+    N_CONFORMERS = 8
+    SCORE_TORSIONS = tuple(np.radians(np.arange(0.0, 360.0, 15.0)))
+
+    #: Open valences with cosine below this count as antiparallel.
+    ANTIPARALLEL_COS = -0.9
+    #: Backbone torsion (deg) that breaks an antiparallel (crankshaft) pair.
+    COIL_TORSION = 150.0
+    #: Backbone torsions (deg) tried in order: anti, then the values
+    #: nearest to it, while a value makes atoms of the fragment overlap.
+    BACKBONE_TORSIONS = (180.0, 150.0, -150.0, 120.0, -120.0,
+                         90.0, -90.0, 60.0, -60.0)
+
+    def __init__(self, random_seed: int = 42, verbose: bool = True,
+                 coil: bool = False) -> None:
+        super().__init__(random_seed=random_seed, verbose=verbose)
+        self.coil = coil
+        self._cache: Dict[tuple, Tuple[np.ndarray, Dict[int, list]]] = {}
+
+    def generate_conformer(self, mol: Chem.Mol) -> Chem.Mol:
+        sites = []
+        for atom in mol.GetAtoms():
+            if atom.GetAtomMapNum() in (LEFT_CONN_MAP, RIGHT_CONN_MAP):
+                n_open = atom.GetNumImplicitHs() + atom.GetNumRadicalElectrons()
+                if n_open > 0:
+                    sites.append((atom.GetIdx(), n_open))
+        if not sites:
+            return super().generate_conformer(mol)
+
+        key = self._signature(mol)
+        if key not in self._cache:
+            self._cache[key] = self._embed_capped(mol, sites)
+        positions, valences = self._cache[key]
+
+        conf = Chem.Conformer(mol.GetNumAtoms())
+        for i, xyz in enumerate(positions):
+            conf.SetAtomPosition(i, [float(x) for x in xyz])
+        mol.RemoveAllConformers()
+        mol.AddConformer(conf, assignId=True)
+        for idx, vectors in valences.items():
+            mol.GetAtomWithIdx(idx).SetProp(OPEN_VALENCE_PROP,
+                                            json.dumps(vectors))
+        return mol
+
+    @staticmethod
+    def _signature(mol: Chem.Mol) -> tuple:
+        """Index-by-index identity of a fragment (atoms, bonds, marks)."""
+        atoms = tuple(
+            (a.GetAtomicNum(), a.GetFormalCharge(), a.GetIsAromatic(),
+             a.GetAtomMapNum() if a.GetAtomMapNum() in
+             (LEFT_CONN_MAP, RIGHT_CONN_MAP) else 0,
+             a.GetNumImplicitHs(), a.GetNumExplicitHs(),
+             a.GetNumRadicalElectrons(), int(a.GetChiralTag()))
+            for a in mol.GetAtoms()
+        )
+        bonds = tuple(
+            (b.GetBeginAtomIdx(), b.GetEndAtomIdx(), int(b.GetBondType()),
+             int(b.GetStereo()), tuple(b.GetStereoAtoms()))
+            for b in mol.GetBonds()
+        )
+        return atoms, bonds
+
+    def _embed_capped(self, mol: Chem.Mol, sites: List[Tuple[int, int]]):
+        """(positions of mol's atoms, {conn atom: [open valence vectors]})."""
+        n = mol.GetNumAtoms()
+        capped = Chem.RWMol(mol)
+        caps = []
+        for idx, n_open in sites:
+            atom = capped.GetAtomWithIdx(idx)
+            atom.SetNumRadicalElectrons(0)
+            atom.SetNoImplicit(True)
+            for _ in range(n_open):
+                cap = capped.AddAtom(Chem.Atom(6))
+                capped.AddBond(idx, cap, Chem.BondType.SINGLE)
+                for _ in range(3):
+                    h = capped.AddAtom(Chem.Atom(1))
+                    capped.AddBond(cap, h, Chem.BondType.SINGLE)
+                caps.append((idx, cap))
+        capped = capped.GetMol()
+        Chem.SanitizeMol(capped)
+
+        params = AllChem.ETKDGv3()
+        params.randomSeed = self.random_seed
+        conf_ids = list(AllChem.EmbedMultipleConfs(
+            capped, self.N_CONFORMERS, params))
+        if not conf_ids:
+            capped = super().generate_conformer(capped)
+            conf_ids = [capped.GetConformer().GetId()]
+        self._relax(capped)
+
+        best = None
+        for cid in conf_ids:
+            self._extend_backbone(capped, caps, cid, coil=self.coil)
+            pos = capped.GetConformer(cid).GetPositions()
+            valences: Dict[int, list] = {}
+            for idx, cap in caps:
+                v = pos[cap] - pos[idx]
+                valences.setdefault(idx, []).append(
+                    [float(x) for x in v / np.linalg.norm(v)])
+            clear = self.clearance(capped, pos) >= 1.0
+            score = self._self_compatibility(mol, pos[:n], valences)
+            if best is None or (clear, score) > (best[0], best[1] + 1e-9):
+                best = (clear, score, pos[:n].copy(), valences)
+        return best[2], best[3]
+
+    #: Iteration cap of the MMFF94/UFF relaxation (capped fragments
+    #: converge well within it).
+    RELAX_ITERATIONS = 2000
+
+    @classmethod
+    def _relax(cls, capped: Chem.Mol) -> None:
+        """
+        Relax every conformer of ``capped`` in place with MMFF94, else UFF;
+        left as embedded when neither force field covers the fragment.
+        """
+        if AllChem.MMFFHasAllMoleculeParams(capped):
+            AllChem.MMFFOptimizeMoleculeConfs(
+                capped, numThreads=1, maxIters=cls.RELAX_ITERATIONS)
+        elif AllChem.UFFHasAllMoleculeParams(capped):
+            AllChem.UFFOptimizeMoleculeConfs(
+                capped, numThreads=1, maxIters=cls.RELAX_ITERATIONS)
+        else:
+            logger.debug("No MMFF94/UFF parameters for a capped fragment; "
+                         "its ETKDG geometry is used unrelaxed")
+
+    @staticmethod
+    def clearance(mol: Chem.Mol, pos: np.ndarray) -> float:
+        """
+        Smallest distance / contact-distance ratio over the atom pairs of
+        ``mol`` three or more bonds apart (>= 1.0: no overlap), with the
+        contact distance and scale of chain growth's overlap test.
+        """
+        topo = Chem.GetDistanceMatrix(mol)
+        radii = np.array([VDW_RADII.get(a.GetSymbol(), 1.70)
+                          for a in mol.GetAtoms()])
+        i, j = np.nonzero(np.triu(topo >= 3))
+        if len(i) == 0:
+            return np.inf
+        dist = np.linalg.norm(pos[i] - pos[j], axis=1)
+        return float(np.min(
+            dist / (DEFAULT_CONTACT_SCALE * (radii[i] + radii[j]))))
+
+    def _self_compatibility(self, mol: Chem.Mol, pos: np.ndarray,
+                            valences: Dict[int, list]) -> float:
+        """
+        How well copies of a two-connection fragment join: the best atom
+        clearance (worst_overlap ratio) over the junction torsions, for the
+        worse of copy -> copy and copy -> mirror image.  0 for chain ends.
+        """
+        left = right = None
+        for atom in mol.GetAtoms():
+            if atom.GetAtomMapNum() == LEFT_CONN_MAP:
+                left = atom.GetIdx()
+            elif atom.GetAtomMapNum() == RIGHT_CONN_MAP:
+                right = atom.GetIdx()
+        if left is None or right is None or left == right \
+                or left not in valences or right not in valences:
+            return 0.0
+        bonds = [(b.GetBeginAtomIdx(), b.GetEndAtomIdx())
+                 for b in mol.GetBonds()]
+        elements = [a.GetSymbol() for a in mol.GetAtoms()]
+
+        def template(mirror: bool) -> MonomerTemplate:
+            flip = np.array([1.0, 1.0, -1.0 if mirror else 1.0])
+            atoms = [AtomData(f"{e}{i + 1}", e, pos[i] * flip, "", 0.0)
+                     for i, e in enumerate(elements)]
+            return MonomerTemplate(
+                lt_file="", monomer_name="", monomer_type="middle",
+                atoms=atoms, left_conn_coords=None, right_conn_coords=None,
+                left_conn_id=None, right_conn_id=None, bonds=bonds,
+                left_index=left, right_index=right,
+                left_valence=np.asarray(valences[left][0]) * flip,
+                right_valence=np.asarray(valences[right][0]) * flip,
+            )
+
+        base = template(False)
+        scores = []
+        for partner in (base, template(True)):
+            best = 0.0
+            for torsion in self.SCORE_TORSIONS:
+                R, t = junction_transform(base, np.eye(3), np.zeros(3),
+                                          partner, torsion)
+                chain = _ChainAtoms()
+                chain.add(base, base.get_all_coords())
+                world = partner.get_all_coords() @ R.T + t
+                best = max(best, chain.worst_overlap(
+                    partner, world, (right, left)))
+            scores.append(best)
+        return min(scores)
+
+    @classmethod
+    def _extend_backbone(cls, capped: Chem.Mol, caps: List[Tuple[int, int]],
+                         conf_id: int = -1, coil: bool = False) -> None:
+        """
+        Set the backbone torsions of a capped fragment to anti (with
+        ``coil``, one to COIL_TORSION if the open valences end up
+        antiparallel).
+        """
+        first_cap: Dict[int, int] = {}
+        n_caps: Dict[int, int] = {}
+        for idx, cap in caps:
+            first_cap.setdefault(idx, cap)
+            n_caps[idx] = n_caps.get(idx, 0) + 1
+        conn = sorted(first_cap)
+        if len(conn) >= 2:
+            start, end = first_cap[conn[0]], first_cap[conn[-1]]
+        elif n_caps[conn[0]] == 1:
+            # chain end: from the cap to the chain-end atom (atom 0 of a
+            # first fragment), else to the farthest heavy atom
+            cap_atoms = {cap for _, cap in caps}
+            if conn[0] != 0:
+                end = 0
+            else:
+                dist = Chem.GetDistanceMatrix(capped)[conn[0]]
+                heavy = [a.GetIdx() for a in capped.GetAtoms()
+                         if a.GetAtomicNum() > 1
+                         and a.GetIdx() not in cap_atoms]
+                end = max(heavy, key=lambda i: (dist[i], -i))
+            if end == conn[0]:
+                return
+            start = first_cap[conn[0]]
+        else:
+            return
+        path = Chem.GetShortestPath(capped, start, end)
+        conf = capped.GetConformer(conf_id)
+
+        def set_torsion(i: int, values) -> None:
+            """
+            First of ``values`` (then the current torsion) that leaves no
+            overlap; if every one does, the one with the most clearance.
+            """
+            atoms = (path[i - 1], path[i], path[i + 1], path[i + 2])
+            current = rdMolTransforms.GetDihedralDeg(conf, *atoms)
+            best = None
+            for value in (*values, current):
+                rdMolTransforms.SetDihedralDeg(conf, *atoms, value)
+                clear = cls.clearance(capped, conf.GetPositions())
+                if clear >= 1.0:
+                    return
+                if best is None or clear > best[0] + 1e-9:
+                    best = (clear, value)
+            rdMolTransforms.SetDihedralDeg(conf, *atoms, best[1])
+
+        rotatable = []
+        for i in range(1, len(path) - 2):
+            bond = capped.GetBondBetweenAtoms(path[i], path[i + 1])
+            if bond.GetBondType() != Chem.BondType.SINGLE or bond.IsInRing():
+                continue
+            rotatable.append(i)
+            set_torsion(i, cls.BACKBONE_TORSIONS)
+        if coil and len(conn) >= 2 and rotatable:
+            pos = conf.GetPositions()
+            v_left = pos[path[0]] - pos[path[1]]
+            v_right = pos[path[-1]] - pos[path[-2]]
+            cos = np.dot(v_left, v_right) / (
+                np.linalg.norm(v_left) * np.linalg.norm(v_right))
+            if cos < cls.ANTIPARALLEL_COS:
+                i = rotatable[len(rotatable) // 2]
+                set_torsion(i, (cls.COIL_TORSION, -cls.COIL_TORSION))
+
+
+def _conformer_positions(mol: Chem.Mol) -> np.ndarray:
+    conf = mol.GetConformer(0)
+    return np.array([list(conf.GetAtomPosition(i))
+                     for i in range(mol.GetNumAtoms())], dtype=float)
+
+
+def _carry_open_valences(before: Chem.Mol, after: Chem.Mol) -> None:
+    """
+    Re-express the open-valence vectors stored on ``before`` in the frame
+    of ``after`` (the same molecule moved rigidly, e.g. by BackboneAligner):
+    the orthogonal map is fitted on all atom positions.
+    """
+    atoms = [a.GetIdx() for a in before.GetAtoms()
+             if a.HasProp(OPEN_VALENCE_PROP)]
+    if not atoms or before.GetNumConformers() == 0 \
+            or after.GetNumConformers() == 0:
+        return
+    P = _conformer_positions(before)
+    Q = _conformer_positions(after)
+    if len(P) >= 2:
+        H = (P - P.mean(axis=0)).T @ (Q - Q.mean(axis=0))
+        U, _, Vt = np.linalg.svd(H)
+        M = Vt.T @ U.T
+    else:
+        M = np.eye(3)
+    for idx in atoms:
+        vectors = json.loads(before.GetAtomWithIdx(idx).GetProp(OPEN_VALENCE_PROP))
+        moved = [[float(x) for x in M @ np.asarray(v)] for v in vectors]
+        after.GetAtomWithIdx(idx).SetProp(OPEN_VALENCE_PROP, json.dumps(moved))
+
+
+def _open_valence_record(mol: Chem.Mol, variant_type: str, conn_left: int,
+                         conn_right: int) -> Optional[Dict[str, Any]]:
+    """
+    geometry.json ``open_valence`` entry of a variant: {"left": unit vector
+    or None, "right": ...} for its real connection atoms; None when the
+    variant carries no open-valence data.
+    """
+    def vectors(idx):
+        atom = mol.GetAtomWithIdx(idx)
+        if not atom.HasProp(OPEN_VALENCE_PROP):
+            return []
+        return json.loads(atom.GetProp(OPEN_VALENCE_PROP))
+
+    left = right = None
+    if variant_type == "first":
+        right = (vectors(conn_right) or [None])[0]
+    elif variant_type == "last":
+        left = (vectors(conn_left) or [None])[0]
+    elif variant_type == "middle":
+        if conn_left == conn_right:
+            both = vectors(conn_left)
+            left = both[0] if len(both) > 0 else None
+            right = both[1] if len(both) > 1 else None
+        else:
+            left = (vectors(conn_left) or [None])[0]
+            right = (vectors(conn_right) or [None])[0]
+    if left is None and right is None:
+        return None
+    return {"left": left, "right": right}
+
 
 @dataclass
 class GeometryConfig:
@@ -85,16 +478,24 @@ class GeometryConfig:
         use_mc_chain_growth: Use MC self-avoiding random walk per chain
             (False = deterministic linear placement).
         mc_max_attempts: Max placement attempts per monomer in chain growth.
-        mc_bond_angle_min: Minimum deflection angle (deg) for chain growth.
-        mc_bond_angle_max: Maximum deflection angle (deg) for chain growth.
+        mc_bond_angle_min: Minimum deflection angle (deg) for chain growth
+            of variants without open-valence data (legacy geometry); not a
+            bond angle.  Junctions with open-valence data take their bond
+            angles from the embedded monomers and ignore it.
+        mc_bond_angle_max: Maximum deflection angle (deg), see above.
         mc_intrachain_exclude_neighbors: Neighbors excluded from intra-chain
             collision checks.
         offset: Nominal monomer-monomer spacing (Angstrom).
         offset_spacing: Extra spacing added to measured monomer length in
-            deterministic placement.
-        rotate: Rotation angle (deg) applied to every second monomer in
-            deterministic placement.
-        rng_seed: Optional seed for reproducible MC chain growth.
+            the legacy straight-line deterministic placement (variants
+            without open-valence data only).
+        rotate: Rotation angle (deg) applied to every second monomer in the
+            legacy straight-line deterministic placement (variants without
+            open-valence data only).
+        rng_seed: Optional seed for reproducible MC chain growth. None
+            keeps the legacy global NumPy RNG path.
+        conformer_seed: Optional RDKit ETKDG randomSeed for conformer
+            embedding. None keeps the historical default of 42.
     """
     use_mc_chain_growth: bool = True
     mc_max_attempts: int = 10000
@@ -105,6 +506,7 @@ class GeometryConfig:
     offset_spacing: float = 2.0
     rotate: float = 90.0
     rng_seed: Optional[int] = None
+    conformer_seed: Optional[int] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -170,10 +572,28 @@ class GeometryBuilder:
         self.geometry_dir = self.project_dir / GEOMETRY_DIRNAME
 
         # RDKit helpers (typing-free: no force field involved at this stage)
+        self._conformer_gen = ConformerGenerator(
+            random_seed=self._effective_conformer_seed(), verbose=False
+        )
         self._chain_builder = ChainBuilder(verbose=False)
-        self._conformer_gen = ConformerGenerator(verbose=False)
-        self._chain_splitter = ChainSplitter(self._conformer_gen, verbose=False)
+        # Fragments are embedded with their cut bonds capped (proper
+        # geometry at the connection atoms + recorded open valences);
+        # MC growth needs backbones that random junction torsions can coil
+        self._chain_splitter = ChainSplitter(
+            _CappedConformerGenerator(
+                random_seed=self._effective_conformer_seed(), verbose=False,
+                coil=bool(getattr(self.config, "use_mc_chain_growth", False)),
+            ),
+            verbose=False,
+        )
         self._aligner = BackboneAligner(verbose=False)
+        # Local NumPy stream for MC chain growth; rebuilt at every build().
+        self._rng = None
+
+    def _effective_conformer_seed(self) -> int:
+        """RDKit seed actually used; unset keeps the historical 42."""
+        seed = getattr(self.config, "conformer_seed", None)
+        return 42 if seed is None else int(seed)
 
     # ------------------------------------------------------------------
     # Public API
@@ -202,8 +622,13 @@ class GeometryBuilder:
         Raises:
             GenerationError: On SMILES/embedding/splitting failures.
         """
-        if self.config.rng_seed is not None:
-            np.random.seed(self.config.rng_seed)
+        # Rebuild the local stream on every build() so repeated runs on the
+        # same builder are reproducible. Without a seed, keep the legacy
+        # global NumPy RNG path used by direct callers.
+        self._rng = (
+            np.random.default_rng(self.config.rng_seed)
+            if self.config.rng_seed is not None else None
+        )
 
         components = [m for m in models if is_inorganic_component(m)]
         components += list(inorganic or [])
@@ -248,11 +673,16 @@ class GeometryBuilder:
         inorganic_entries = self._build_inorganic_entries(
             components, {"chains": chains, "variants": variants})
 
+        mc_config = self.config.to_dict()
+        # Record the seed that actually embedded the conformers (42 when
+        # unset), not the unset marker.
+        mc_config["conformer_seed"] = self._effective_conformer_seed()
+
         data = {
             "format_version": (GEOMETRY_FORMAT_VERSION if inorganic_entries
                                else GEOMETRY_FORMAT_VERSION_ORGANIC),
             "created_with": {"autopoly_version": self._autopoly_version()},
-            "mc_config": self.config.to_dict(),
+            "mc_config": mc_config,
             "chain_graphs": chain_graphs,
             "variants": variants,
             "chains": chains,
@@ -365,7 +795,7 @@ class GeometryBuilder:
                     chain_mol, inter_bond_markers, base_name, force_field="none"
                 )
                 position_variants = [
-                    self._aligner.align_for_lt_file(v) for v in position_variants
+                    self._align_variant(v) for v in position_variants
                 ]
             else:
                 # DOP=1: the whole chain is a single standalone monomer
@@ -410,6 +840,12 @@ class GeometryBuilder:
                 "radius": self._chain_radius(topology, dop),
                 "role": role,
             })
+
+    def _align_variant(self, variant):
+        """BackboneAligner alignment, carrying the open valences along."""
+        aligned = self._aligner.align_for_lt_file(variant)
+        _carry_open_valences(variant.mol, aligned.mol)
+        return aligned
 
     def _single_variant(self, chain_mol: Chem.Mol, base_name: str):
         """
@@ -546,7 +982,7 @@ class GeometryBuilder:
 
         # Singles/molecules have no polymerization connection points
         has_connections = variant.variant_type not in ("single", "molecule")
-        return {
+        record = {
             "model_id": model_id,
             "variant_type": variant.variant_type,
             "atoms": atoms,
@@ -557,6 +993,19 @@ class GeometryBuilder:
             },
             "t1_variant_of": t1_of,
         }
+        # Unit direction of the bond cut at each real connection atom
+        # ("[*]"), same frame as the coordinates (mirrored for _T1)
+        open_valence = (_open_valence_record(mol, variant.variant_type,
+                                             conn_left, conn_right)
+                        if has_connections else None)
+        if open_valence is not None:
+            if t1_of is not None:
+                open_valence = {
+                    side: None if v is None else [v[0], v[1], -v[2]]
+                    for side, v in open_valence.items()
+                }
+            record["open_valence"] = open_valence
+        return record
 
     # ------------------------------------------------------------------
     # Chain placements
@@ -601,7 +1050,45 @@ class GeometryBuilder:
         position_names: List[str],
         variants: Dict[str, Any],
     ) -> List[Dict[str, Any]]:
-        """Deterministic linear placement (also the MC fallback)."""
+        """
+        Deterministic placement (also the MC fallback).
+
+        Variants with open-valence data are joined across chemically
+        oriented junction bonds with trans-first backbone torsions
+        (mc.chain_growth.grow_chain_deterministic).  Variants without it
+        (geometry written before open valences were recorded) keep the
+        legacy straight-line spacing, whose junctions are collinear.
+        """
+        templates = [
+            self._template_from_variant(name, variants[name])
+            for name in position_names
+        ]
+        if all(junction_ready(a, b) for a, b in zip(templates, templates[1:])):
+            transforms = grow_chain_deterministic(templates)
+            return [
+                self._placement(name, *self._transform_fields(R, t, i == 0))
+                for i, (name, (R, t)) in enumerate(zip(position_names,
+                                                       transforms))
+            ]
+        return self._legacy_linear_placements(position_names, variants)
+
+    @staticmethod
+    def _transform_fields(R: np.ndarray, t: np.ndarray, first: bool = False):
+        """(rotation dict or None, translation list or None) of a transform."""
+        angle, ax, ay, az = rotation_matrix_to_axis_angle(R)
+        rotation = None if abs(angle) < 1e-9 else {
+            "angle_deg": float(angle), "axis": [float(ax), float(ay), float(az)],
+        }
+        if first and rotation is None and not np.any(t):
+            return None, None
+        return rotation, [float(x) for x in t]
+
+    def _legacy_linear_placements(
+        self,
+        position_names: List[str],
+        variants: Dict[str, Any],
+    ) -> List[Dict[str, Any]]:
+        """Straight-line placement along x (pre-open-valence geometry)."""
         placements = []
         offset_cum = 0.0
         current_offset = self.config.offset
@@ -641,13 +1128,22 @@ class GeometryBuilder:
             estimated_chain_length * 3.0,
             calculate_box_size(n, monomer_density=0.05),
         )
-        half_box = box_size / 2
-        box_bounds = ((-half_box, half_box),) * 3
-
         templates = [
             self._template_from_variant(name, variants[name])
             for name in position_names
         ]
+        # The growth box only keeps the walk finite (stage 3 packs the
+        # finished chain by its own radius).  Real junction geometry makes
+        # chains larger than the n**0.6 estimate, so never let the box be
+        # smaller than the chain's maximum reach from the start position
+        # (sum of monomer diameters plus a junction bond each).
+        reach = sum(
+            2.0 * float(np.max(np.linalg.norm(
+                t.get_all_coords() - t.get_center(), axis=1))) + 2.0
+            for t in templates
+        )
+        half_box = max(box_size / 2, reach)
+        box_bounds = ((-half_box, half_box),) * 3
 
         for retry in range(MAX_CHAIN_RETRIES):
             collision_detector = CollisionDetector(box_bounds, cell_size=5.0)
@@ -657,6 +1153,7 @@ class GeometryBuilder:
                 bond_angle_min=cfg.mc_bond_angle_min,
                 bond_angle_max=cfg.mc_bond_angle_max,
                 intrachain_exclude_neighbors=cfg.mc_intrachain_exclude_neighbors,
+                rng=self._rng,
             )
             try:
                 mc_placements = chain_mc.grow_chain_from_templates(
@@ -706,6 +1203,7 @@ class GeometryBuilder:
         ]
         conn = record["connection_atoms"]
         left_idx, right_idx = conn["left"], conn["right"]
+        valence = record.get("open_valence") or {}
         return MonomerTemplate(
             lt_file=name,
             monomer_name=name,
@@ -715,6 +1213,13 @@ class GeometryBuilder:
             right_conn_coords=atoms[right_idx].coords if right_idx is not None else None,
             left_conn_id=atoms[left_idx].atom_id if left_idx is not None else None,
             right_conn_id=atoms[right_idx].atom_id if right_idx is not None else None,
+            bonds=[tuple(b) for b in record.get("bonds", [])],
+            left_index=left_idx,
+            right_index=right_idx,
+            left_valence=(None if valence.get("left") is None
+                          else np.array(valence["left"], dtype=float)),
+            right_valence=(None if valence.get("right") is None
+                           else np.array(valence["right"], dtype=float)),
         )
 
     @staticmethod

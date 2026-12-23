@@ -22,7 +22,7 @@ python example_peo_solution.py
 ```
 
 !!! note "Charges and water models"
-    Gasteiger charges are assigned automatically. For production runs, consider AM1-BCC/RESP charges and a water-specific model if quantitative aqueous properties matter — see [Force Fields](../guides/force-fields.md#treat-gasteiger-charges-as-a-starting-point).
+    Gasteiger charges are assigned automatically. For production runs, consider AM1-BCC/RESP charges and a water-specific model if quantitative aqueous properties matter — see [Partial charges](../guides/force-fields.md#partial-charges).
 
 ## Variations to try
 

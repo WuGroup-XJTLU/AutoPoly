@@ -1,0 +1,2417 @@
+{
+ "description": "OPLS-AA types from the SMARTS table (tools/generate_opls_fdefn.py) with foyer's types for comparison; atom order of Chem.AddHs(Chem.MolFromSmiles(smiles)). Regenerate with tools/make_opls_reference.py.",
+ "foyer": "foyer 1.3.0",
+ "molecules": [
+  {
+   "name": "methane",
+   "smiles": "C",
+   "types": "138 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "138 140 140 140 140"
+  },
+  {
+   "name": "ethane",
+   "smiles": "CC",
+   "types": "54 54 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 135 140 140 140 140 140 140"
+  },
+  {
+   "name": "butane",
+   "smiles": "CCCC",
+   "types": "54 57 57 54 60 60 60 60 60 60 60 60 60 60",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 136 136 135 140 140 140 140 140 140 140 140 140 140"
+  },
+  {
+   "name": "hexane",
+   "smiles": "CCCCCC",
+   "types": "54 57 57 57 57 54 60 60 60 60 60 60 60 60 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 136 136 136 136 135 140 140 140 140 140 140 140 140 140 140 140 140 140 140"
+  },
+  {
+   "name": "isobutane",
+   "smiles": "CC(C)C",
+   "types": "55 58 55 55 60 60 60 60 60 60 60 60 60 60",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 137 135 135 140 140 140 140 140 140 140 140 140 140"
+  },
+  {
+   "name": "neopentane",
+   "smiles": "CC(C)(C)C",
+   "types": "56 59 56 56 56 60 60 60 60 60 60 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 139 135 135 135 140 140 140 140 140 140 140 140 140 140 140 140"
+  },
+  {
+   "name": "pp_trimer",
+   "smiles": "CC(C)CC(C)CC(C)C",
+   "types": "55 58 55 57 58 55 57 58 55 55 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 137 135 136 137 135 136 137 135 135 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140"
+  },
+  {
+   "name": "ethylene",
+   "smiles": "C=C",
+   "types": "143 143 144 144 144 144",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "143 143 144 144 144 144"
+  },
+  {
+   "name": "propene",
+   "smiles": "C=CC",
+   "types": "143 142 54 144 144 144 60 60 60",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "143 142 135 144 144 144 140 140 140"
+  },
+  {
+   "name": "butadiene",
+   "smiles": "C=CC=C",
+   "types": "143 150 150 143 144 144 144 144 144 144",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "143 142 142 143 144 144 144 144 144 144"
+  },
+  {
+   "name": "isoprene",
+   "smiles": "C=C(C)C=C",
+   "types": "143 178 54 150 143 144 144 60 60 60 144 144 144",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "143 141 135 142 143 144 144 140 140 140 144 144 144"
+  },
+  {
+   "name": "cis_2_butene",
+   "smiles": "C/C=C\\C",
+   "types": "54 142 142 54 60 60 60 144 144 60 60 60",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 142 142 135 140 140 140 144 144 140 140 140"
+  },
+  {
+   "name": "benzene",
+   "smiles": "c1ccccc1",
+   "types": "145 145 145 145 145 145 146 146 146 146 146 146",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "145 145 145 145 145 145 146 146 146 146 146 146"
+  },
+  {
+   "name": "toluene",
+   "smiles": "Cc1ccccc1",
+   "types": "61 145 145 145 145 145 145 60 60 60 146 146 146 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "148 145 145 145 145 145 145 140 140 140 146 146 146 146 146"
+  },
+  {
+   "name": "ethylbenzene",
+   "smiles": "CCc1ccccc1",
+   "types": "54 62 145 145 145 145 145 145 60 60 60 60 60 146 146 146 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 149 145 145 145 145 145 145 140 140 140 140 140 146 146 146 146 146"
+  },
+  {
+   "name": "styrene",
+   "smiles": "C=Cc1ccccc1",
+   "types": "143 142 165 145 145 145 145 145 144 144 144 146 146 146 146 146",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "143 142 145 145 145 145 145 145 144 144 144 146 146 146 146 146"
+  },
+  {
+   "name": "ps_dimer",
+   "smiles": "CC(c1ccccc1)CC(C)c1ccccc1",
+   "types": "55 63 145 145 145 145 145 145 57 63 55 145 145 145 145 145 145 60 60 60 60 146 146 146 146 146 60 60 60 60 60 60 146 146 146 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 137 145 145 145 145 145 145 136 137 135 145 145 145 145 145 145 140 140 140 140 146 146 146 146 146 140 140 140 140 140 140 146 146 146 146 146"
+  },
+  {
+   "name": "naphthalene",
+   "smiles": "c1ccc2ccccc2c1",
+   "types": "145 145 145 147 145 145 145 145 147 145 146 146 146 146 146 146 146 146",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "145 145 145 147 145 145 145 145 147 145 146 146 146 146 146 146 146 146"
+  },
+  {
+   "name": "biphenyl",
+   "smiles": "c1ccc(cc1)-c1ccccc1",
+   "types": "145 145 145 519 145 145 519 145 145 145 145 145 146 146 146 146 146 146 146 146 146 146",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "145 145 145 145 145 145 145 145 145 145 145 145 146 146 146 146 146 146 146 146 146 146"
+  },
+  {
+   "name": "water",
+   "smiles": "O",
+   "types": "9999 9998 9998",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "methanol",
+   "smiles": "CO",
+   "types": "157 154 156 156 156 155",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "157 154 156 156 156 155"
+  },
+  {
+   "name": "ethanol",
+   "smiles": "CCO",
+   "types": "54 157 154 60 60 60 60 60 155",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 157 154 140 140 140 140 140 155"
+  },
+  {
+   "name": "phenol",
+   "smiles": "Oc1ccccc1",
+   "types": "167 166 145 145 145 145 145 168 146 146 146 146 146",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "167 166 145 145 145 145 145 168 146 146 146 146 146"
+  },
+  {
+   "name": "ethylene_glycol",
+   "smiles": "OCCO",
+   "types": "169 173 173 169 170 176 176 176 176 170",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "154 157 157 154 155 140 140 140 140 155"
+  },
+  {
+   "name": "dimethyl_ether",
+   "smiles": "COC",
+   "types": "181 180 181 794 794 794 794 794 794",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "181 180 181 185 185 185 185 185 185"
+  },
+  {
+   "name": "diethyl_ether",
+   "smiles": "CCOCC",
+   "types": "54 182 180 182 54 60 60 60 185 185 185 185 60 60 60",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 182 180 182 135 140 140 140 185 185 185 185 140 140 140"
+  },
+  {
+   "name": "peo_dimer",
+   "smiles": "COCCOC",
+   "types": "181 180 182 182 180 181 794 794 794 185 185 185 185 794 794 794",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "181 180 182 182 180 181 185 185 185 185 185 185 185 185 185 185"
+  },
+  {
+   "name": "thf",
+   "smiles": "C1CCOC1",
+   "types": "57 57 182 180 182 60 60 60 60 185 185 185 185",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "136 136 182 180 182 140 140 140 140 185 185 185 185"
+  },
+  {
+   "name": "dioxane",
+   "smiles": "C1COCCO1",
+   "types": "182 182 180 182 182 180 185 185 185 185 185 185 185 185",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "182 182 180 182 182 180 185 185 185 185 185 185 185 185"
+  },
+  {
+   "name": "anisole",
+   "smiles": "COc1ccccc1",
+   "types": "181 179 199 145 145 145 145 145 794 794 794 146 146 146 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "181 179 199 145 145 145 145 145 185 185 185 146 146 146 146 146"
+  },
+  {
+   "name": "diphenyl_ether",
+   "smiles": "c1ccc(cc1)Oc1ccccc1",
+   "types": "145 145 145 199 145 145 177 199 145 145 145 145 145 146 146 146 146 146 146 146 146 146 146",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "145 145 145 472 145 145 473 472 145 145 145 145 145 146 146 146 146 146 146 146 146 146 146"
+  },
+  {
+   "name": "pva_dimer",
+   "smiles": "CC(O)CC(O)C",
+   "types": "55 158 154 57 158 154 55 60 60 60 60 155 60 60 60 155 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 158 154 136 158 154 135 140 140 140 140 155 140 140 140 155 140 140 140"
+  },
+  {
+   "name": "acetaldehyde",
+   "smiles": "CC=O",
+   "types": "54 277 278 282 282 282 279",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 277 278 282 282 282 279"
+  },
+  {
+   "name": "acetone",
+   "smiles": "CC(C)=O",
+   "types": "54 280 54 281 282 282 282 282 282 282",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 280 135 281 282 282 282 282 282 282"
+  },
+  {
+   "name": "acetic_acid",
+   "smiles": "CC(=O)O",
+   "types": "54 267 269 268 60 60 60 270",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 267 269 268 140 140 140 270"
+  },
+  {
+   "name": "methyl_acetate",
+   "smiles": "CC(=O)OC",
+   "types": "54 465 466 467 468 282 282 282 469 469 469",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 465 466 467 468 282 282 282 469 469 469"
+  },
+  {
+   "name": "ethyl_acetate",
+   "smiles": "CCOC(C)=O",
+   "types": "54 490 467 465 54 466 60 60 60 469 469 282 282 282",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 490 467 465 135 466 140 140 140 469 469 282 282 282"
+  },
+  {
+   "name": "methyl_isobutyrate",
+   "smiles": "CC(C)C(=O)OC",
+   "types": "55 58 55 465 466 467 468 60 60 60 282 60 60 60 469 469 469",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 137 135 465 466 467 468 140 140 140 282 140 140 140 469 469 469"
+  },
+  {
+   "name": "mma",
+   "smiles": "C=C(C)C(=O)OC",
+   "types": "143 141 54 465 466 467 468 144 144 60 60 60 469 469 469",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "143 141 135 465 466 467 468 144 144 140 140 140 469 469 469"
+  },
+  {
+   "name": "pmma_dimer",
+   "smiles": "CC(C)(C(=O)OC)CC(C)(C)C(=O)OC",
+   "types": "56 59 56 465 466 467 468 57 59 56 56 465 466 467 468 60 60 60 60 60 60 469 469 469 60 60 60 60 60 60 60 60 469 469 469",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 139 135 465 466 467 468 136 139 135 135 465 466 467 468 140 140 140 140 140 140 469 469 469 140 140 140 140 140 140 140 140 469 469 469"
+  },
+  {
+   "name": "methyl_acrylate",
+   "smiles": "C=CC(=O)OC",
+   "types": "143 142 465 466 467 468 144 144 144 469 469 469",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "143 142 465 466 467 468 144 144 282 469 469 469"
+  },
+  {
+   "name": "acrylic_acid",
+   "smiles": "C=CC(=O)O",
+   "types": "143 142 267 269 268 144 144 144 270",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "143 142 267 269 268 144 144 144 270"
+  },
+  {
+   "name": "dimethyl_carbonate",
+   "smiles": "COC(=O)OC",
+   "types": "789 773 772 771 773 789 777 777 777 777 777 777",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "468 467 465 466 467 468 469 469 469 469 469 469"
+  },
+  {
+   "name": "diphenyl_carbonate",
+   "smiles": "O=C(Oc1ccccc1)Oc1ccccc1",
+   "types": "771 772 773 472 145 145 145 145 145 773 472 145 145 145 145 145 146 146 146 146 146 146 146 146 146 146",
+   "net_charge": -0.27,
+   "formal_charge": 0,
+   "analog": [
+    "C3:472:Cipso aryl carbonate",
+    "C10:472:Cipso aryl carbonate"
+   ],
+   "foyer": "466 465 467 145 145 145 145 145 145 467 145 145 145 145 145 145 146 146 146 146 146 146 146 146 146 146"
+  },
+  {
+   "name": "methyl_benzoate",
+   "smiles": "COC(=O)c1ccccc1",
+   "types": "468 467 471 466 145 145 145 145 145 145 469 469 469 146 146 146 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "468 467 471 466 145 145 145 145 145 145 469 469 469 146 146 146 146 146"
+  },
+  {
+   "name": "dmt",
+   "smiles": "COC(=O)c1ccc(cc1)C(=O)OC",
+   "types": "468 467 471 466 145 145 145 145 145 145 471 466 467 468 469 469 469 146 146 146 146 469 469 469",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "468 467 471 466 145 145 145 145 145 145 471 466 467 468 469 469 469 146 146 146 146 469 469 469"
+  },
+  {
+   "name": "benzophenone",
+   "smiles": "O=C(c1ccccc1)c1ccccc1",
+   "types": "281 231 145 145 145 145 145 145 145 145 145 145 145 145 146 146 146 146 146 146 146 146 146 146",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "281 233 145 145 145 145 145 145 145 145 145 145 145 145 146 146 146 146 146 146 146 146 146 146"
+  },
+  {
+   "name": "pla_dimer",
+   "smiles": "CC(O)C(=O)OC(C)C(=O)OC",
+   "types": "55 158 154 465 466 467 491 55 465 466 467 468 60 60 60 282 155 469 60 60 60 469 469 469",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "lactide",
+   "smiles": "CC1OC(=O)C(C)OC1=O",
+   "types": "55 491 467 465 466 491 55 467 465 466 60 60 60 469 469 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "caprolactone",
+   "smiles": "O=C1CCCCCO1",
+   "types": "466 465 57 57 57 57 490 467 282 282 60 60 60 60 60 60 469 469",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "466 465 136 136 136 136 490 467 282 282 140 140 140 140 140 140 469 469"
+  },
+  {
+   "name": "methylamine",
+   "smiles": "CN",
+   "types": "903 900 911 911 911 909 909",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "903 900 911 911 911 909 909"
+  },
+  {
+   "name": "dimethylamine",
+   "smiles": "CNC",
+   "types": "904 901 904 911 911 911 910 911 911 911",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "904 901 904 911 911 911 910 911 911 911"
+  },
+  {
+   "name": "trimethylamine",
+   "smiles": "CN(C)C",
+   "types": "905 902 905 905 911 911 911 911 911 911 911 911 911",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "aniline",
+   "smiles": "Nc1ccccc1",
+   "types": "900 916 145 145 145 145 145 909 909 146 146 146 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "900 145 145 145 145 145 145 909 909 146 146 146 146 146"
+  },
+  {
+   "name": "acetamide",
+   "smiles": "CC(N)=O",
+   "types": "54 235 237 236 60 60 60 240 240",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 235 237 236 140 140 140 240 240"
+  },
+  {
+   "name": "nma",
+   "smiles": "CNC(C)=O",
+   "types": "242 238 235 54 236 60 60 60 241 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "242 238 235 135 236 140 140 140 241 140 140 140"
+  },
+  {
+   "name": "dmf",
+   "smiles": "CN(C)C=O",
+   "types": "1038 1037 1038 1043 1044 1042 1042 1042 1042 1042 1042 1045",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "243 239 243 235 236 140 140 140 140 140 140 279"
+  },
+  {
+   "name": "dmac",
+   "smiles": "CN(C)C(C)=O",
+   "types": "1038 1037 1038 1035 54 1036 1042 1042 1042 1042 1042 1042 60 60 60",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "243 239 243 235 135 236 140 140 140 140 140 140 140 140 140"
+  },
+  {
+   "name": "nmp",
+   "smiles": "CN1CCCC1=O",
+   "types": "1038 1037 1039 57 57 1035 1036 1042 1042 1042 1042 1042 60 60 60 60",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "243 239 245 136 136 235 236 140 140 140 140 140 140 140 140 140"
+  },
+  {
+   "name": "caprolactam",
+   "smiles": "O=C1CCCCCN1",
+   "types": "236 235 57 57 57 57 244 238 60 60 60 60 60 60 60 60 60 60 241",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "nylon6_frag",
+   "smiles": "CC(=O)NCCCCCC(=O)NC",
+   "types": "54 235 236 238 244 57 57 57 57 235 236 238 242 60 60 60 241 60 60 60 60 60 60 60 60 60 60 241 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "acetanilide",
+   "smiles": "CC(=O)Nc1ccccc1",
+   "types": "54 235 236 265 266 145 145 145 145 145 60 60 60 241 146 146 146 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 235 236 238 145 145 145 145 145 145 140 140 140 241 146 146 146 146 146"
+  },
+  {
+   "name": "urea",
+   "smiles": "NC(N)=O",
+   "types": "249 247 249 248 250 250 250 250",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "237 235 237 236 240 240 240 240"
+  },
+  {
+   "name": "methyl_carbamate",
+   "smiles": "COC(N)=O",
+   "types": "468 467 465 237 466 469 469 469 240 240",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [
+    "C2:465:carbamate C (ester C=O types)",
+    "O4:466:carbamate O= (ester =O)"
+   ],
+   "foyer": null
+  },
+  {
+   "name": "urethane_frag",
+   "smiles": "CNC(=O)OC",
+   "types": "242 238 465 466 467 468 60 60 60 241 469 469 469",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [
+    "C2:465:carbamate C (ester C=O types)",
+    "O3:466:carbamate O= (ester =O)"
+   ],
+   "foyer": null
+  },
+  {
+   "name": "n_methylphthalimide",
+   "smiles": "CN1C(=O)c2ccccc2C1=O",
+   "types": "1038 251 252 253 145 145 145 145 145 145 252 253 1042 1042 1042 146 146 146 146",
+   "net_charge": -0.54,
+   "formal_charge": 0,
+   "analog": [
+    "N1:251:N in N-substituted imide",
+    "C2:252:C(=O) in aryl/vinyl imide",
+    "C10:252:C(=O) in aryl/vinyl imide"
+   ],
+   "foyer": "243 239 235 236 147 145 145 145 145 147 235 236 140 140 140 146 146 146 146"
+  },
+  {
+   "name": "acetonitrile",
+   "smiles": "CC#N",
+   "types": "755 754 753 759 759 759",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "755 754 753 759 759 759"
+  },
+  {
+   "name": "pan_dimer",
+   "smiles": "CC(C#N)CC(C)C#N",
+   "types": "55 757 754 753 57 757 55 754 753 60 60 60 759 60 60 759 60 60 60",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 757 754 753 136 757 135 754 753 140 140 140 759 140 140 759 140 140 140"
+  },
+  {
+   "name": "pyridine",
+   "smiles": "c1ccncc1",
+   "types": "523 522 521 520 521 522 526 525 524 524 525",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "523 522 521 520 521 522 526 525 524 524 525"
+  },
+  {
+   "name": "pyrrole",
+   "smiles": "c1cc[nH]c1",
+   "types": "544 544 543 542 543 547 547 546 545 546",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "544 544 543 542 543 547 547 546 545 546"
+  },
+  {
+   "name": "imidazole",
+   "smiles": "c1c[nH]cn1",
+   "types": "560 561 557 558 559 564 565 562 563",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "nitromethane",
+   "smiles": "C[N+](=O)[O-]",
+   "types": "762 760 761 761 763 763 763",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "762 760 761 761 763 763 763"
+  },
+  {
+   "name": "nitrobenzene",
+   "smiles": "[O-][N+](=O)c1ccccc1",
+   "types": "761 767 761 768 145 145 145 145 145 146 146 146 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "761 767 761 768 145 145 145 145 145 146 146 146 146 146"
+  },
+  {
+   "name": "vinylpyrrolidone",
+   "smiles": "C=CN1CCCC1=O",
+   "types": "143 142 1037 1039 57 57 1035 1036 144 144 144 1042 1042 60 60 60 60",
+   "net_charge": -0.18,
+   "formal_charge": 0,
+   "analog": [
+    "N2:1037:N: N-vinyl tertiary amide"
+   ],
+   "foyer": null
+  },
+  {
+   "name": "furan",
+   "smiles": "c1ccoc1",
+   "types": "568 568 567 566 567 570 570 569 569",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "568 568 567 566 567 570 570 569 569"
+  },
+  {
+   "name": "thiophene",
+   "smiles": "c1ccsc1",
+   "types": "568 568 567 633 567 570 570 569 569",
+   "net_charge": 0.16,
+   "formal_charge": 0,
+   "analog": [
+    "C0:568:C3 in thiophene (furan C3)",
+    "C1:568:C3 in thiophene (furan C3)",
+    "C2:567:C2 in thiophene (furan C2)",
+    "S3:633:S in thiophene (thiazole S)",
+    "C4:567:C2 in thiophene (furan C2)",
+    "H5:570:H3 in thiophene (furan H3)",
+    "H6:570:H3 in thiophene (furan H3)",
+    "H7:569:H2 in thiophene (furan H2)",
+    "H8:569:H2 in thiophene (furan H2)"
+   ],
+   "foyer": "568 568 567 633 567 570 570 569 569"
+  },
+  {
+   "name": "methanethiol",
+   "smiles": "CS",
+   "types": "217 200 60 60 60 204",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "217 200 140 140 140 204"
+  },
+  {
+   "name": "dimethyl_sulfide",
+   "smiles": "CSC",
+   "types": "209 202 209 60 60 60 60 60 60",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "209 202 209 140 140 140 140 140 140"
+  },
+  {
+   "name": "dmso",
+   "smiles": "CS(C)=O",
+   "types": "498 496 498 497 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "498 496 498 497 140 140 140 140 140 140"
+  },
+  {
+   "name": "dimethyl_sulfone",
+   "smiles": "CS(C)(=O)=O",
+   "types": "54 493 54 494 494 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "diphenyl_sulfone",
+   "smiles": "O=S(=O)(c1ccccc1)c1ccccc1",
+   "types": "494 493 494 488 145 145 145 145 145 488 145 145 145 145 145 146 146 146 146 146 146 146 146 146 146",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [
+    "C3:488:C on S of aryl sulfone",
+    "C9:488:C on S of aryl sulfone"
+   ],
+   "foyer": "494 493 494 145 145 145 145 145 145 145 145 145 145 145 145 146 146 146 146 146 146 146 146 146 146"
+  },
+  {
+   "name": "dimethyl_disulfide",
+   "smiles": "CSSC",
+   "types": "213 203 203 213 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "213 203 203 213 140 140 140 140 140 140"
+  },
+  {
+   "name": "chloroform",
+   "smiles": "ClC(Cl)Cl",
+   "types": "151 973 151 151 153",
+   "net_charge": -0.4,
+   "formal_charge": 0,
+   "analog": [
+    "C1:973:CHCl3"
+   ],
+   "foyer": "151b 152c 151b 151b 153c"
+  },
+  {
+   "name": "dcm",
+   "smiles": "ClCCl",
+   "types": "151 152 151 153 153",
+   "net_charge": -0.2,
+   "formal_charge": 0,
+   "analog": [
+    "C1:152:CH2Cl2"
+   ],
+   "foyer": "151a 152b 151a 153b 153b"
+  },
+  {
+   "name": "ccl4",
+   "smiles": "ClC(Cl)(Cl)Cl",
+   "types": "123 122 123 123 123",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "chlorobenzene",
+   "smiles": "Clc1ccccc1",
+   "types": "264 263 145 145 145 145 145 146 146 146 146 146",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "264 263 145 145 145 145 145 146 146 146 146 146"
+  },
+  {
+   "name": "fluorobenzene",
+   "smiles": "Fc1ccccc1",
+   "types": "719 718 145 145 145 145 145 146 146 146 146 146",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "719 718 145 145 145 145 145 146 146 146 146 146"
+  },
+  {
+   "name": "vinyl_chloride",
+   "smiles": "C=CCl",
+   "types": "143 227 226 144 144 144",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "pvc_dimer",
+   "smiles": "CC(Cl)CC(C)Cl",
+   "types": "55 973 151 57 973 55 151 60 60 60 153 60 60 153 60 60 60",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "pvdf_dimer",
+   "smiles": "CC(F)(F)CC(C)(F)F",
+   "types": "56 962 965 965 57 962 56 965 965 60 60 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 962 965 965 136 962 135 965 965 140 140 140 140 140 140 140 140"
+  },
+  {
+   "name": "ptfe_frag",
+   "smiles": "FC(F)(F)C(F)(F)C(F)(F)C(F)(F)F",
+   "types": "965 961 965 965 962 965 965 962 965 965 961 965 965 965",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "965 961 965 965 962 965 965 962 965 965 961 965 965 965"
+  },
+  {
+   "name": "trifluorotoluene",
+   "smiles": "FC(F)(F)c1ccccc1",
+   "types": "726 725 726 726 724 145 145 145 145 145 146 146 146 146 146",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "726 725 726 726 724 145 145 145 145 145 146 146 146 146 146"
+  },
+  {
+   "name": "bromobenzene",
+   "smiles": "Brc1ccccc1",
+   "types": "730 729 145 145 145 145 145 146 146 146 146 146",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "iodomethane",
+   "smiles": "CI",
+   "types": "1011 1014 1015 1015 1015",
+   "net_charge": 0.1,
+   "formal_charge": 0,
+   "analog": [
+    "C0:1011:CH3I"
+   ],
+   "foyer": null
+  },
+  {
+   "name": "hmds",
+   "smiles": "C[Si](C)(C)O[Si](C)(C)C",
+   "types": "1065 1075 1065 1065 1078 1075 1065 1065 1065 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60",
+   "net_charge": -0.05,
+   "formal_charge": 0,
+   "analog": [
+    "O4:1078:O siloxane"
+   ],
+   "foyer": null
+  },
+  {
+   "name": "tms_methane",
+   "smiles": "C[Si](C)(C)C",
+   "types": "1065 1060 1065 1065 1065 60 60 60 60 60 60 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "propyne",
+   "smiles": "CC#C",
+   "types": "927 925 925 60 60 60 926",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 927 925 930 930 930 926"
+  },
+  {
+   "name": "diacetylene",
+   "smiles": "C#CC#C",
+   "types": "925 925 925 925 926 926",
+   "net_charge": -0.4,
+   "formal_charge": 0,
+   "analog": [
+    "C1:925:conjugated alkyne C",
+    "C2:925:conjugated alkyne C"
+   ],
+   "foyer": null
+  },
+  {
+   "name": "phenylacetylene",
+   "smiles": "C#Cc1ccccc1",
+   "types": "925 925 145 145 145 145 145 145 926 146 146 146 146 146",
+   "net_charge": -0.315,
+   "formal_charge": 0,
+   "analog": [
+    "C1:925:conjugated alkyne C",
+    "C2:145:Cipso of aryl alkyne"
+   ],
+   "foyer": "925 261 260 145 145 145 145 145 926 146 146 146 146 146"
+  },
+  {
+   "name": "acrylonitrile",
+   "smiles": "C=CC#N",
+   "types": "143 142 754 753 144 144 144",
+   "net_charge": -0.1,
+   "formal_charge": 0,
+   "analog": [
+    "C2:754:C in vinyl/alkynyl nitrile"
+   ],
+   "foyer": null
+  },
+  {
+   "name": "hexatriene",
+   "smiles": "C=CC=CC=C",
+   "types": "143 150 150 150 150 143 144 144 144 144 144 144 144 144",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "143 142 142 142 142 143 144 144 144 144 144 144 144 144"
+  },
+  {
+   "name": "acrolein",
+   "smiles": "C=CC=O",
+   "types": "143 142 277 278 144 144 144 279",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "143 142 277 278 144 144 282 279"
+  },
+  {
+   "name": "benzoquinone",
+   "smiles": "O=C1C=CC(=O)C=C1",
+   "types": "281 280 142 142 280 281 142 142 144 144 144 144",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "maleic_anhydride",
+   "smiles": "O=C1OC(=O)C=C1",
+   "types": "466 465 467 465 466 142 142 144 144",
+   "net_charge": -0.17,
+   "formal_charge": 0,
+   "analog": [
+    "C1:465:anhydride C",
+    "C3:465:anhydride C"
+   ],
+   "foyer": null
+  },
+  {
+   "name": "maleimide",
+   "smiles": "O=C1NC(=O)C=C1",
+   "types": "253 252 251 252 253 142 142 254 144 144",
+   "net_charge": -0.12,
+   "formal_charge": 0,
+   "analog": [
+    "C1:252:C(=O) in aryl/vinyl imide",
+    "C3:252:C(=O) in aryl/vinyl imide"
+   ],
+   "foyer": "236 235 238 235 236 142 142 241 144 144"
+  },
+  {
+   "name": "pyridone",
+   "smiles": "O=c1cccc[nH]1",
+   "types": "236 235 522 523 522 521 265 525 526 525 524 241",
+   "net_charge": 0.108,
+   "formal_charge": 0,
+   "analog": [
+    "O0:236:O ring amide (pyridone)",
+    "C1:235:aromatic-perceived ring amide C (pyridone)"
+   ],
+   "foyer": null
+  },
+  {
+   "name": "cyclopentadiene",
+   "smiles": "C1=CCC=C1",
+   "types": "150 142 57 142 150 144 144 60 60 144 144",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "142 142 136 142 142 144 144 140 140 144 144"
+  },
+  {
+   "name": "methanesulfonamide",
+   "smiles": "CS(N)(=O)=O",
+   "types": "476 474 478 475 475 477 477 477 479 479",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "tetramethylammonium",
+   "smiles": "C[N+](C)(C)C",
+   "types": "1120 288 1120 1120 1120 1124 1124 1124 1124 1124 1124 1124 1124 1124 1124 1124 1124",
+   "net_charge": 1.0,
+   "formal_charge": 1,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "methylammonium",
+   "smiles": "C[NH3+]",
+   "types": "291 287 60 60 60 290 290 290",
+   "net_charge": 1.0,
+   "formal_charge": 1,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "acetate",
+   "smiles": "CC(=O)[O-]",
+   "types": "273 271 272 272 60 60 60",
+   "net_charge": -1.0,
+   "formal_charge": -1,
+   "analog": [],
+   "foyer": "135 271 272 272 140 140 140"
+  },
+  {
+   "name": "cyclopropane",
+   "smiles": "C1CC1",
+   "types": "711 711 711 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "711 711 711 140 140 140 140 140 140"
+  },
+  {
+   "name": "cyclobutane",
+   "smiles": "C1CCC1",
+   "types": "714 714 714 714 60 60 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "136 136 136 136 140 140 140 140 140 140 140 140"
+  },
+  {
+   "name": "cyclopropene",
+   "smiles": "C1=CC1",
+   "types": "142 142 57 144 144 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "oxirane",
+   "smiles": "C1CO1",
+   "types": "1026 1026 1025 1029 1029 1029 1029",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "oxetane",
+   "smiles": "C1COC1",
+   "types": "57 182 180 182 60 60 185 185 185 185",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "136 182 180 182 140 140 185 185 185 185"
+  },
+  {
+   "name": "aziridine",
+   "smiles": "C1CN1",
+   "types": "907 907 901 911 911 911 911 910",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "thiirane",
+   "smiles": "C1CS1",
+   "types": "210 210 202 60 60 60 60",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "210 210 202 140 140 140 140"
+  },
+  {
+   "name": "dimethylaniline",
+   "smiles": "CN(C)c1ccccc1",
+   "types": "905 902 905 918 145 145 145 145 145 911 911 911 911 911 911 146 146 146 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "n_methylaniline",
+   "smiles": "CNc1ccccc1",
+   "types": "904 901 917 145 145 145 145 145 911 911 911 910 146 146 146 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "904 901 917 145 145 145 145 145 911 911 911 910 146 146 146 146 146"
+  },
+  {
+   "name": "enamine",
+   "smiles": "CN(C)C=C",
+   "types": "905 902 905 142 143 911 911 911 911 911 911 144 144 144",
+   "net_charge": -0.21,
+   "formal_charge": 0,
+   "analog": [
+    "N1:902:N enamine"
+   ],
+   "foyer": null
+  },
+  {
+   "name": "pyrimidine",
+   "smiles": "c1cncnc1",
+   "types": "533 532 530 531 530 532 536 535 534 535",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "533 532 530 531 530 532 536 535 534 535"
+  },
+  {
+   "name": "oxazole",
+   "smiles": "c1cocn1",
+   "types": "574 575 571 572 573 577 578 576",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "n_methylpyrrole",
+   "smiles": "Cn1cccc1",
+   "types": "905 542 543 544 544 543 911 911 911 546 547 547 546",
+   "net_charge": -0.107,
+   "formal_charge": 0,
+   "analog": [
+    "C0:905:CH3 on aromatic N",
+    "H6:911:H(C) on C bonded to aromatic N",
+    "H7:911:H(C) on C bonded to aromatic N",
+    "H8:911:H(C) on C bonded to aromatic N"
+   ],
+   "foyer": null
+  },
+  {
+   "name": "indole",
+   "smiles": "c1ccc2[nH]ccc2c1",
+   "types": "145 145 145 147 542 543 544 147 145 146 146 146 545 546 547 146",
+   "net_charge": 0.039,
+   "formal_charge": 0,
+   "analog": [
+    "C3:147:fused C next to ring heteroatom"
+   ],
+   "foyer": null
+  },
+  {
+   "name": "benzofuran",
+   "smiles": "c1ccc2occc2c1",
+   "types": "145 145 145 147 566 567 568 147 145 146 146 146 569 570 146",
+   "net_charge": -0.095,
+   "formal_charge": 0,
+   "analog": [
+    "C3:147:fused C next to ring heteroatom"
+   ],
+   "foyer": null
+  },
+  {
+   "name": "quinoline",
+   "smiles": "c1ccc2ncccc2c1",
+   "types": "145 145 145 147 520 521 522 523 147 145 146 146 146 524 525 526 146",
+   "net_charge": -0.193,
+   "formal_charge": 0,
+   "analog": [
+    "C3:147:fused C next to ring heteroatom"
+   ],
+   "foyer": null
+  },
+  {
+   "name": "terphenyl",
+   "smiles": "c1ccc(cc1)-c1ccc(cc1)-c1ccccc1",
+   "types": "145 145 145 519 145 145 519 145 145 519 145 145 519 145 145 145 145 145 146 146 146 146 146 146 146 146 146 146 146 146 146 146",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "145 145 145 145 145 145 145 145 145 145 145 145 145 145 145 145 145 145 146 146 146 146 146 146 146 146 146 146 146 146 146 146"
+  },
+  {
+   "name": "stilbene",
+   "smiles": "C(=Cc1ccccc1)c1ccccc1",
+   "types": "142 142 165 145 145 145 145 145 165 145 145 145 145 145 144 144 146 146 146 146 146 146 146 146 146 146",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "142 142 145 145 145 145 145 145 145 145 145 145 145 145 144 144 146 146 146 146 146 146 146 146 146 146"
+  },
+  {
+   "name": "acetyl_chloride",
+   "smiles": "CC(Cl)=O",
+   "types": "54 277 981 278 282 282 282",
+   "net_charge": -0.08,
+   "formal_charge": 0,
+   "analog": [
+    "C1:277:C acyl halide (tentative, not group-neutral)"
+   ],
+   "foyer": null
+  },
+  {
+   "name": "ethyl_vinyl_ether",
+   "smiles": "CCOC=C",
+   "types": "54 182 180 517 143 60 60 60 185 185 144 144 144",
+   "net_charge": -0.115,
+   "formal_charge": 0,
+   "analog": [
+    "O2:180:O vinyl ether"
+   ],
+   "foyer": "135 182 180 518 143 140 140 140 185 185 185 144 144"
+  },
+  {
+   "name": "vinyl_acetate",
+   "smiles": "CC(=O)OC=C",
+   "types": "54 465 466 467 517 143 282 282 282 144 144 144",
+   "net_charge": -0.165,
+   "formal_charge": 0,
+   "analog": [
+    "O3:467:-OR enol ester"
+   ],
+   "foyer": "135 465 466 467 518 143 282 282 282 185 144 144"
+  },
+  {
+   "name": "methyl_vinyl_ketone",
+   "smiles": "CC(=O)C=C",
+   "types": "54 280 281 142 143 282 282 282 144 144 144",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 280 281 142 143 282 282 282 282 144 144"
+  },
+  {
+   "name": "bpa",
+   "smiles": "CC(C)(c1ccc(O)cc1)c1ccc(O)cc1",
+   "types": "56 64 56 1004 145 145 166 167 145 145 1004 145 145 166 167 145 145 60 60 60 60 60 60 146 146 168 146 146 146 146 168 146 146",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 139 135 145 145 145 166 167 145 145 145 145 145 166 167 145 145 140 140 140 140 140 140 146 146 168 146 146 146 146 168 146 146"
+  },
+  {
+   "name": "pmda_imide",
+   "smiles": "CN1C(=O)c2cc3C(=O)N(C)C(=O)c3cc2C1=O",
+   "types": "1038 251 252 253 147 145 147 252 253 251 1038 252 253 147 145 147 252 253 1042 1042 1042 146 1042 1042 1042 146",
+   "net_charge": -0.62,
+   "formal_charge": 0,
+   "analog": [
+    "N1:251:N in N-substituted imide",
+    "C2:252:C(=O) in aryl/vinyl imide",
+    "C7:252:C(=O) in aryl/vinyl imide",
+    "N9:251:N in N-substituted imide",
+    "C11:252:C(=O) in aryl/vinyl imide",
+    "C16:252:C(=O) in aryl/vinyl imide"
+   ],
+   "foyer": "243 239 235 236 147 145 147 235 236 239 243 235 236 147 145 147 235 236 140 140 140 146 140 140 140 146"
+  },
+  {
+   "name": "peek_frag",
+   "smiles": "O=C(c1ccc(Oc2ccccc2)cc1)c1ccccc1",
+   "types": "281 231 145 145 145 199 177 199 145 145 145 145 145 145 145 145 145 145 145 145 145 146 146 146 146 146 146 146 146 146 146 146 146 146 146",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "281 233 145 145 145 472 473 472 145 145 145 145 145 145 145 145 145 145 145 145 145 146 146 146 146 146 146 146 146 146 146 146 146 146 146"
+  },
+  {
+   "name": "epoxy_glycidyl",
+   "smiles": "COCC1CO1",
+   "types": "181 180 182 1027 1026 1025 794 794 794 185 185 1029 1029 1029",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "isocyanurate",
+   "smiles": "O=c1n(C)c(=O)n(C)c(=O)n1C",
+   "types": "248 247 251 1038 247 248 251 1038 247 248 251 1038 1042 1042 1042 1042 1042 1042 1042 1042 1042",
+   "net_charge": -1.674,
+   "formal_charge": 0,
+   "analog": [
+    "N2:251:N in N-substituted imide",
+    "N6:251:N in N-substituted imide",
+    "N10:251:N in N-substituted imide"
+   ],
+   "foyer": "236 235 239 243 235 236 239 243 235 236 239 243 140 140 140 140 140 140 140 140 140"
+  },
+  {
+   "name": "ammonia",
+   "smiles": "N",
+   "types": "127 128 128 128",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "thiophenol",
+   "smiles": "Sc1ccccc1",
+   "types": "734 735 145 145 145 145 145 204 146 146 146 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "734 735 145 145 145 145 145 204 146 146 146 146 146"
+  },
+  {
+   "name": "diphenyl_sulfide",
+   "smiles": "c1ccc(cc1)Sc1ccccc1",
+   "types": "145 145 145 228 145 145 222 228 145 145 145 145 145 146 146 146 146 146 146 146 146 146 146",
+   "net_charge": -0.115,
+   "formal_charge": 0,
+   "analog": [
+    "C3:228:C(SR) diaryl sulfide",
+    "S6:222:S aryl sulfide",
+    "C7:228:C(SR) diaryl sulfide"
+   ],
+   "foyer": "145 145 145 145 145 145 202 145 145 145 145 145 145 146 146 146 146 146 146 146 146 146 146"
+  },
+  {
+   "name": "dmac_vinyl",
+   "smiles": "C=CC(=O)N(C)C",
+   "types": "143 142 1035 1036 1037 1038 1038 144 144 144 1042 1042 1042 1042 1042 1042",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "143 142 235 236 239 243 243 144 144 144 140 140 140 140 140 140"
+  },
+  {
+   "name": "cyanoacrylate",
+   "smiles": "C=C(C#N)C(=O)OC",
+   "types": "143 141 754 753 465 466 467 468 144 144 469 469 469",
+   "net_charge": -0.1,
+   "formal_charge": 0,
+   "analog": [
+    "C2:754:C in vinyl/alkynyl nitrile"
+   ],
+   "foyer": "143 141 754 753 465 466 467 468 144 144 469 469 469"
+  },
+  {
+   "name": "propane",
+   "smiles": "CCC",
+   "types": "54 57 54 60 60 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 136 135 140 140 140 140 140 140 140 140"
+  },
+  {
+   "name": "isopentane",
+   "smiles": "CCC(C)C",
+   "types": "54 57 58 55 55 60 60 60 60 60 60 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 136 137 135 135 140 140 140 140 140 140 140 140 140 140 140 140"
+  },
+  {
+   "name": "cyclopentane",
+   "smiles": "C1CCCC1",
+   "types": "57 57 57 57 57 60 60 60 60 60 60 60 60 60 60",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "136 136 136 136 136 140 140 140 140 140 140 140 140 140 140"
+  },
+  {
+   "name": "cyclohexane",
+   "smiles": "C1CCCCC1",
+   "types": "57 57 57 57 57 57 60 60 60 60 60 60 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "136 136 136 136 136 136 140 140 140 140 140 140 140 140 140 140 140 140"
+  },
+  {
+   "name": "methylcyclohexane",
+   "smiles": "CC1CCCCC1",
+   "types": "55 58 57 57 57 57 57 60 60 60 60 60 60 60 60 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 137 136 136 136 136 136 140 140 140 140 140 140 140 140 140 140 140 140 140 140"
+  },
+  {
+   "name": "isobutene",
+   "smiles": "C=C(C)C",
+   "types": "143 141 54 54 144 144 60 60 60 60 60 60",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "143 141 135 135 144 144 140 140 140 140 140 140"
+  },
+  {
+   "name": "1_butyne",
+   "smiles": "CC#C",
+   "types": "927 925 925 60 60 60 926",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 927 925 930 930 930 926"
+  },
+  {
+   "name": "2_butyne",
+   "smiles": "CC#CC",
+   "types": "927 925 925 927 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 927 927 135 140 140 140 140 140 140"
+  },
+  {
+   "name": "propylbenzene",
+   "smiles": "CCCc1ccccc1",
+   "types": "54 57 62 145 145 145 145 145 145 60 60 60 60 60 60 60 146 146 146 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 136 149 145 145 145 145 145 145 140 140 140 140 140 140 140 146 146 146 146 146"
+  },
+  {
+   "name": "cumene",
+   "smiles": "CC(C)c1ccccc1",
+   "types": "55 63 55 145 145 145 145 145 145 60 60 60 60 60 60 60 146 146 146 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 137 135 145 145 145 145 145 145 140 140 140 140 140 140 140 146 146 146 146 146"
+  },
+  {
+   "name": "t_butylbenzene",
+   "smiles": "CC(C)(C)c1ccccc1",
+   "types": "56 64 56 56 145 145 145 145 145 145 60 60 60 60 60 60 60 60 60 146 146 146 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 139 135 135 145 145 145 145 145 145 140 140 140 140 140 140 140 140 140 146 146 146 146 146"
+  },
+  {
+   "name": "diphenylmethane",
+   "smiles": "c1ccccc1Cc1ccccc1",
+   "types": "145 145 145 145 145 1004 62 1004 145 145 145 145 145 146 146 146 146 146 60 60 146 146 146 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "145 145 145 145 145 145 149 145 145 145 145 145 145 146 146 146 146 146 140 140 146 146 146 146 146"
+  },
+  {
+   "name": "p_xylene",
+   "smiles": "Cc1ccc(C)cc1",
+   "types": "61 145 145 145 145 61 145 145 60 60 60 146 146 60 60 60 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "148 145 145 145 145 148 145 145 140 140 140 146 146 140 140 140 146 146"
+  },
+  {
+   "name": "pp_tetramer",
+   "smiles": "CC(C)CC(C)CC(C)CC(C)C",
+   "types": "55 58 55 57 58 55 57 58 55 57 58 55 55 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 137 135 136 137 135 136 137 135 136 137 135 135 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140"
+  },
+  {
+   "name": "pe_c8",
+   "smiles": "CCCCCCCC",
+   "types": "54 57 57 57 57 57 57 54 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 136 136 136 136 136 136 135 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140"
+  },
+  {
+   "name": "pib_dimer",
+   "smiles": "CC(C)(C)CC(C)(C)C",
+   "types": "56 59 56 56 57 59 56 56 56 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 139 135 135 136 139 135 135 135 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140 140"
+  },
+  {
+   "name": "pb_trans",
+   "smiles": "CC=CCCC=CC",
+   "types": "54 142 142 57 57 142 142 54 60 60 60 144 144 60 60 60 60 144 144 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 142 142 136 136 142 142 135 140 140 140 144 144 140 140 140 140 144 144 140 140 140"
+  },
+  {
+   "name": "pi_cis",
+   "smiles": "C/C(C)=C\\CC/C(C)=C\\C",
+   "types": "54 141 54 142 57 57 141 54 142 54 60 60 60 60 60 60 144 60 60 60 60 60 60 60 144 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 141 135 142 136 136 141 135 142 135 140 140 140 140 140 140 144 140 140 140 140 140 140 140 144 140 140 140"
+  },
+  {
+   "name": "1_propanol",
+   "smiles": "CCCO",
+   "types": "54 57 157 154 60 60 60 60 60 60 60 155",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 136 157 154 140 140 140 140 140 140 140 155"
+  },
+  {
+   "name": "2_propanol",
+   "smiles": "CC(C)O",
+   "types": "55 158 55 154 60 60 60 60 60 60 60 155",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 158 135 154 140 140 140 140 140 140 140 155"
+  },
+  {
+   "name": "t_butanol",
+   "smiles": "CC(C)(C)O",
+   "types": "56 159 56 56 160 60 60 60 60 60 60 60 60 60 155",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 159 135 135 154 140 140 140 140 140 140 140 140 140 155"
+  },
+  {
+   "name": "glycerol",
+   "smiles": "OCC(O)CO",
+   "types": "171 173 174 171 173 171 172 176 176 176 172 176 176 172",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "171 173 174 171 173 171 172 176 176 176 172 176 176 172"
+  },
+  {
+   "name": "1_3_propanediol",
+   "smiles": "OCCCO",
+   "types": "154 157 57 157 154 155 60 60 60 60 60 60 155",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "154 157 136 157 154 155 140 140 140 140 140 140 155"
+  },
+  {
+   "name": "benzyl_alcohol",
+   "smiles": "OCc1ccccc1",
+   "types": "154 218 221 145 145 145 145 145 155 60 60 146 146 146 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "154 218 221 145 145 145 145 145 155 140 140 146 146 146 146 146"
+  },
+  {
+   "name": "methyl_t_butyl_ether",
+   "smiles": "COC(C)(C)C",
+   "types": "181 180 184 56 56 56 794 794 794 60 60 60 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "181 180 184 135 135 135 185 185 185 140 140 140 140 140 140 140 140 140"
+  },
+  {
+   "name": "diisopropyl_ether",
+   "smiles": "CC(C)OC(C)C",
+   "types": "55 183 55 180 183 55 55 60 60 60 185 60 60 60 185 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 183 135 180 183 135 135 140 140 140 185 140 140 140 185 140 140 140 140 140 140"
+  },
+  {
+   "name": "benzyl_methyl_ether",
+   "smiles": "COCc1ccccc1",
+   "types": "181 180 922 221 145 145 145 145 145 794 794 794 185 185 146 146 146 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "dimethoxymethane",
+   "smiles": "COCOC",
+   "types": "181 186 189 186 181 794 794 794 190 190 794 794 794",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "181 180 189 180 181 185 185 185 190 190 185 185 185"
+  },
+  {
+   "name": "propylene_oxide",
+   "smiles": "CC1CO1",
+   "types": "55 1027 1026 1025 60 60 60 1029 1029 1029",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "ppo_dimer",
+   "smiles": "CC(C)OCC(C)OC",
+   "types": "55 183 55 180 182 183 55 180 181 60 60 60 185 60 60 60 185 185 185 60 60 60 794 794 794",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 183 135 180 182 183 135 180 181 140 140 140 185 140 140 140 185 185 185 140 140 140 185 185 185"
+  },
+  {
+   "name": "ptmo_frag",
+   "smiles": "COCCCCOC",
+   "types": "181 180 182 57 57 182 180 181 794 794 794 185 185 60 60 60 60 185 185 794 794 794",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "181 180 182 136 136 182 180 181 185 185 185 185 185 140 140 140 140 185 185 185 185 185"
+  },
+  {
+   "name": "propanal",
+   "smiles": "CCC=O",
+   "types": "54 57 277 278 60 60 60 282 282 279",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 136 277 278 140 140 140 282 282 279"
+  },
+  {
+   "name": "butanone",
+   "smiles": "CCC(C)=O",
+   "types": "54 57 280 54 281 60 60 60 282 282 282 282 282",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 136 280 135 281 140 140 140 282 282 282 282 282"
+  },
+  {
+   "name": "acetophenone",
+   "smiles": "CC(=O)c1ccccc1",
+   "types": "54 233 281 145 145 145 145 145 145 282 282 282 146 146 146 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 233 281 145 145 145 145 145 145 140 140 140 146 146 146 146 146"
+  },
+  {
+   "name": "benzaldehyde",
+   "smiles": "O=Cc1ccccc1",
+   "types": "278 232 145 145 145 145 145 145 279 146 146 146 146 146",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "278 232 145 145 145 145 145 145 279 146 146 146 146 146"
+  },
+  {
+   "name": "benzoic_acid",
+   "smiles": "OC(=O)c1ccccc1",
+   "types": "268 470 269 145 145 145 145 145 145 270 146 146 146 146 146",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "268 267 269 145 145 145 145 145 145 270 146 146 146 146 146"
+  },
+  {
+   "name": "propionic_acid",
+   "smiles": "CCC(O)=O",
+   "types": "54 57 267 268 269 60 60 60 60 60 270",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 136 267 268 269 140 140 140 140 140 270"
+  },
+  {
+   "name": "ethyl_propionate",
+   "smiles": "CCOC(=O)CC",
+   "types": "54 490 467 465 466 57 54 60 60 60 469 469 282 282 60 60 60",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 490 467 465 466 136 135 140 140 140 469 469 282 282 140 140 140"
+  },
+  {
+   "name": "isopropyl_acetate",
+   "smiles": "CC(C)OC(C)=O",
+   "types": "55 491 55 467 465 54 466 60 60 60 469 60 60 60 282 282 282",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 183 135 467 465 135 466 140 140 140 185 140 140 140 282 282 282"
+  },
+  {
+   "name": "t_butyl_acetate",
+   "smiles": "CC(=O)OC(C)(C)C",
+   "types": "54 465 466 467 492 56 56 56 282 282 282 60 60 60 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 465 466 467 184 135 135 135 282 282 282 140 140 140 140 140 140 140 140 140"
+  },
+  {
+   "name": "phenyl_acetate",
+   "smiles": "CC(=O)Oc1ccccc1",
+   "types": "54 465 466 473 472 145 145 145 145 145 282 282 282 146 146 146 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 465 466 467 145 145 145 145 145 145 282 282 282 146 146 146 146 146"
+  },
+  {
+   "name": "pvac_dimer",
+   "smiles": "CC(CC(C)OC(C)=O)OC(C)=O",
+   "types": "55 491 57 491 55 467 465 54 466 467 465 54 466 60 60 60 469 60 60 469 60 60 60 282 282 282 282 282 282",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 183 136 183 135 467 465 135 466 467 465 135 466 140 140 140 185 140 140 185 140 140 140 282 282 282 282 282 282"
+  },
+  {
+   "name": "propylene_carbonate",
+   "smiles": "CC1COC(=O)O1",
+   "types": "776 775 774 773 772 771 773 779 779 779 778 777 777",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "776 775 774 773 772 771 773 779 779 779 778 777 777"
+  },
+  {
+   "name": "diethyl_carbonate",
+   "smiles": "CCOC(=O)OCC",
+   "types": "54 774 773 772 771 773 774 54 60 60 60 777 777 777 777 60 60 60",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 490 467 465 466 467 490 135 140 140 140 469 469 469 469 140 140 140"
+  },
+  {
+   "name": "pet_frag",
+   "smiles": "COC(=O)c1ccc(cc1)C(=O)OCCO",
+   "types": "468 467 471 466 145 145 145 145 145 145 471 466 467 490 157 154 469 469 469 146 146 146 146 469 469 60 60 155",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "468 467 471 466 145 145 145 145 145 145 465 466 467 490 157 154 469 469 469 146 146 146 146 469 469 140 140 155"
+  },
+  {
+   "name": "bpa_pc_frag",
+   "smiles": "COC(=O)Oc1ccc(cc1)C(C)(C)c1ccc(cc1)OC(=O)OC",
+   "types": "789 773 772 771 773 472 145 145 1004 145 145 64 56 56 1004 145 145 472 145 145 773 772 771 773 789 777 777 777 146 146 146 146 60 60 60 60 60 60 146 146 146 146 777 777 777",
+   "net_charge": -0.27,
+   "formal_charge": 0,
+   "analog": [
+    "C5:472:Cipso aryl carbonate",
+    "C17:472:Cipso aryl carbonate"
+   ],
+   "foyer": "468 467 465 466 467 145 145 145 145 145 145 139 135 135 145 145 145 145 145 145 467 465 466 467 468 469 469 469 146 146 146 146 140 140 140 140 140 140 146 146 146 146 469 469 469"
+  },
+  {
+   "name": "formamide",
+   "smiles": "NC=O",
+   "types": "237 235 236 240 240 279",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "237 235 236 240 240 279"
+  },
+  {
+   "name": "n_methylformamide",
+   "smiles": "CNC=O",
+   "types": "242 238 235 236 60 60 60 241 279",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "242 238 235 236 140 140 140 241 279"
+  },
+  {
+   "name": "n_ethylacetamide",
+   "smiles": "CCNC(C)=O",
+   "types": "54 244 238 235 54 236 60 60 60 60 60 241 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "n_isopropylacetamide",
+   "smiles": "CC(C)NC(C)=O",
+   "types": "55 229 55 238 235 54 236 60 60 60 60 60 60 60 241 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "n_t_butylacetamide",
+   "smiles": "CC(C)(C)NC(C)=O",
+   "types": "56 230 56 56 238 235 54 236 60 60 60 60 60 60 60 60 60 241 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "benzamide",
+   "smiles": "NC(=O)c1ccccc1",
+   "types": "237 234 236 145 145 145 145 145 145 240 240 146 146 146 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "237 235 236 145 145 145 145 145 145 240 240 146 146 146 146 146"
+  },
+  {
+   "name": "n_methyl_n_phenylacetamide",
+   "smiles": "CN(C(C)=O)c1ccccc1",
+   "types": "243 987 235 54 236 988 145 145 145 145 145 60 60 60 60 60 60 146 146 146 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "243 239 235 135 236 145 145 145 145 145 145 140 140 140 140 140 140 146 146 146 146 146"
+  },
+  {
+   "name": "succinimide",
+   "smiles": "O=C1CCC(=O)N1",
+   "types": "253 252 257 257 252 253 251 60 60 60 60 254",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "236 235 136 136 235 236 238 140 140 140 140 241"
+  },
+  {
+   "name": "diacetamide",
+   "smiles": "CC(=O)NC(C)=O",
+   "types": "256 252 253 251 252 256 253 60 60 60 254 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 235 236 238 235 135 236 140 140 140 241 140 140 140"
+  },
+  {
+   "name": "nylon66_frag",
+   "smiles": "CC(=O)NCCCCCCNC(=O)CCCCC(=O)NC",
+   "types": "54 235 236 238 244 57 57 57 57 244 238 235 236 57 57 57 57 235 236 238 242 60 60 60 241 60 60 60 60 60 60 60 60 60 60 60 60 241 60 60 60 60 60 60 60 60 241 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "aramid_frag",
+   "smiles": "CC(=O)Nc1ccc(cc1)NC(=O)c1ccc(cc1)C(=O)NC",
+   "types": "54 235 236 265 266 145 145 266 145 145 265 234 236 145 145 145 145 145 145 234 236 238 242 60 60 60 241 146 146 146 146 241 146 146 146 146 241 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 235 236 238 145 145 145 145 145 145 238 235 236 145 145 145 145 145 145 235 236 238 242 140 140 140 241 146 146 146 146 241 146 146 146 146 241 140 140 140"
+  },
+  {
+   "name": "pu_frag",
+   "smiles": "COC(=O)Nc1ccc(cc1)Cc1ccc(cc1)NC(=O)OCC",
+   "types": "468 467 465 466 265 266 145 145 1004 145 145 62 1004 145 145 266 145 145 265 465 466 467 490 54 469 469 469 241 146 146 146 146 60 60 146 146 146 146 241 469 469 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [
+    "C2:465:carbamate C (ester C=O types)",
+    "O3:466:carbamate O= (ester =O)",
+    "C19:465:carbamate C (ester C=O types)",
+    "O20:466:carbamate O= (ester =O)"
+   ],
+   "foyer": null
+  },
+  {
+   "name": "ethylamine",
+   "smiles": "CCN",
+   "types": "54 906 900 60 60 60 911 911 909 909",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 906 900 140 140 140 911 911 909 909"
+  },
+  {
+   "name": "triethylamine",
+   "smiles": "CCN(CC)CC",
+   "types": "54 908 902 908 54 908 54 60 60 60 911 911 911 911 60 60 60 911 911 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 908 902 908 135 908 135 140 140 140 911 911 911 911 140 140 140 911 911 140 140 140"
+  },
+  {
+   "name": "isopropylamine",
+   "smiles": "CC(C)N",
+   "types": "55 912 55 900 60 60 60 911 60 60 60 909 909",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 912 135 900 140 140 140 911 140 140 140 909 909"
+  },
+  {
+   "name": "t_butylamine",
+   "smiles": "CC(C)(C)N",
+   "types": "56 913 56 56 900 60 60 60 60 60 60 60 60 60 909 909",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 913 135 135 900 140 140 140 140 140 140 140 140 140 909 909"
+  },
+  {
+   "name": "diisopropylamine",
+   "smiles": "CC(C)NC(C)C",
+   "types": "55 914 55 901 914 55 55 60 60 60 911 60 60 60 910 911 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 914 135 901 914 135 135 140 140 140 911 140 140 140 910 911 140 140 140 140 140 140"
+  },
+  {
+   "name": "benzylamine",
+   "smiles": "NCc1ccccc1",
+   "types": "900 919 221 145 145 145 145 145 909 909 911 911 146 146 146 146 146",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "ethylenediamine",
+   "smiles": "NCCN",
+   "types": "900 906 906 900 909 909 911 911 911 911 909 909",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "900 906 906 900 909 909 911 911 911 911 909 909"
+  },
+  {
+   "name": "propionitrile",
+   "smiles": "CCC#N",
+   "types": "54 756 754 753 60 60 60 759 759",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 756 754 753 140 140 140 759 759"
+  },
+  {
+   "name": "isobutyronitrile",
+   "smiles": "CC(C)C#N",
+   "types": "55 757 55 754 753 60 60 60 759 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 757 135 754 753 140 140 140 759 140 140 140"
+  },
+  {
+   "name": "benzyl_cyanide",
+   "smiles": "N#CCc1ccccc1",
+   "types": "753 754 769 221 145 145 145 145 145 759 759 146 146 146 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "nitroethane",
+   "smiles": "CC[N+](=O)[O-]",
+   "types": "54 764 760 761 761 60 60 60 763 763",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 764 760 761 761 140 140 140 763 763"
+  },
+  {
+   "name": "2_nitropropane",
+   "smiles": "CC(C)[N+](=O)[O-]",
+   "types": "55 765 55 760 761 761 60 60 60 763 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 765 135 760 761 761 140 140 140 763 140 140 140"
+  },
+  {
+   "name": "pvp_frag",
+   "smiles": "CC(CC(C)N1CCCC1=O)N1CCCC1=O",
+   "types": "55 1040 57 1040 55 1037 1039 57 57 1035 1036 1037 1039 57 57 1035 1036 60 60 60 1042 60 60 1042 60 60 60 1042 1042 60 60 60 60 1042 1042 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "p4vp_dimer",
+   "smiles": "CC(CC(C)c1ccncc1)c1ccncc1",
+   "types": "55 63 57 63 55 523 522 521 520 521 522 523 522 521 520 521 522 60 60 60 60 60 60 60 60 60 60 525 524 524 525 525 524 524 525",
+   "net_charge": 0.1,
+   "formal_charge": 0,
+   "analog": [
+    "C1:63:CH on heteroaromatic ring",
+    "C3:63:CH on heteroaromatic ring"
+   ],
+   "foyer": "135 137 136 137 135 523 522 521 520 521 522 523 522 521 520 521 522 140 140 140 140 140 140 140 140 140 140 525 524 524 525 525 524 524 525"
+  },
+  {
+   "name": "n_vinylimidazole_frag",
+   "smiles": "CC(C)n1ccnc1",
+   "types": "55 668 55 657 661 660 659 658 60 60 60 911 60 60 60 665 664 663",
+   "net_charge": -0.114,
+   "formal_charge": 0,
+   "analog": [
+    "H11:911:H(C) on C bonded to aromatic N"
+   ],
+   "foyer": null
+  },
+  {
+   "name": "fluoroethane",
+   "smiles": "CCF",
+   "types": "54 957 956 60 60 60 958 958",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "2_fluoropropane",
+   "smiles": "CC(C)F",
+   "types": "55 959 55 956 60 60 60 958 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "perfluorobutane",
+   "smiles": "FC(F)(F)C(F)(F)C(F)(F)C(F)(F)F",
+   "types": "965 961 965 965 962 965 965 962 965 965 961 965 965 965",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "965 961 965 965 962 965 965 962 965 965 961 965 965 965"
+  },
+  {
+   "name": "cf4",
+   "smiles": "FC(F)(F)F",
+   "types": "965 964 965 965 965",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "965 961 965 965 965"
+  },
+  {
+   "name": "1_chloropropane",
+   "smiles": "CCCCl",
+   "types": "54 57 152 151 60 60 60 60 60 153 153",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 136 152 151 140 140 140 140 140 153 153"
+  },
+  {
+   "name": "2_chloropropane",
+   "smiles": "CC(C)Cl",
+   "types": "55 973 55 151 60 60 60 153 60 60 60",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "t_butyl_chloride",
+   "smiles": "CC(C)(C)Cl",
+   "types": "56 974 56 56 151 60 60 60 60 60 60 60 60 60",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "1_bromopropane",
+   "smiles": "CCCBr",
+   "types": "54 57 976 975 60 60 60 60 60 977 977",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 136 152d 722 140 140 140 140 140 153 153"
+  },
+  {
+   "name": "2_bromopropane",
+   "smiles": "CC(C)Br",
+   "types": "55 978 55 975 60 60 60 977 60 60 60",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "1_iodopropane",
+   "smiles": "CCCI",
+   "types": "54 57 1011 1014 60 60 60 60 60 1015 1015",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "2_iodopropane",
+   "smiles": "CC(C)I",
+   "types": "55 1012 55 1014 60 60 60 1015 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 152a 135 732 140 140 140 153a 140 140 140"
+  },
+  {
+   "name": "vinylidene_chloride",
+   "smiles": "C=C(Cl)Cl",
+   "types": "143 399 398 398 144 144",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "143 227 226 226 144 144"
+  },
+  {
+   "name": "benzyl_chloride",
+   "smiles": "ClCc1ccccc1",
+   "types": "151 152 145 145 145 145 145 145 153 153 146 146 146 146 146",
+   "net_charge": -0.115,
+   "formal_charge": 0,
+   "analog": [
+    "C2:145:Cipso of benzyl halide"
+   ],
+   "foyer": null
+  },
+  {
+   "name": "ethanethiol",
+   "smiles": "CCS",
+   "types": "54 206 200 60 60 60 60 60 204",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 206 200 140 140 140 140 140 204"
+  },
+  {
+   "name": "2_propanethiol",
+   "smiles": "CC(C)S",
+   "types": "55 207 55 200 60 60 60 60 60 60 60 204",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 207 135 200 140 140 140 140 140 140 140 204"
+  },
+  {
+   "name": "diethyl_sulfide",
+   "smiles": "CCSCC",
+   "types": "54 210 202 210 54 60 60 60 60 60 60 60 60 60 60",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 210 202 210 135 140 140 140 140 140 140 140 140 140 140"
+  },
+  {
+   "name": "diethyl_disulfide",
+   "smiles": "CCSSCC",
+   "types": "54 214 203 203 214 54 60 60 60 60 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 214 203 203 214 135 140 140 140 140 140 140 140 140 140 140"
+  },
+  {
+   "name": "thioanisole",
+   "smiles": "CSc1ccccc1",
+   "types": "213 222 228 145 145 145 145 145 60 60 60 146 146 146 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "209 202 145 145 145 145 145 145 140 140 140 146 146 146 146 146"
+  },
+  {
+   "name": "methyl_phenyl_sulfoxide",
+   "smiles": "CS(=O)c1ccccc1",
+   "types": "498 495 497 489 145 145 145 145 145 60 60 60 146 146 146 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "498 496 497 145 145 145 145 145 145 140 140 140 146 146 146 146 146"
+  },
+  {
+   "name": "diethyl_sulfoxide",
+   "smiles": "CCS(=O)CC",
+   "types": "54 499 496 497 499 54 60 60 60 60 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "ethyl_methyl_sulfone",
+   "smiles": "CCS(=O)(=O)C",
+   "types": "54 57 493 494 494 54 60 60 60 60 60 60 60 60",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "psu_frag",
+   "smiles": "COc1ccc(cc1)S(=O)(=O)c1ccc(cc1)OC",
+   "types": "181 179 199 145 145 488 145 145 493 494 494 488 145 145 199 145 145 179 181 794 794 794 146 146 146 146 146 146 146 146 794 794 794",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [
+    "C5:488:C on S of aryl sulfone",
+    "C11:488:C on S of aryl sulfone"
+   ],
+   "foyer": "181 179 199 145 145 145 145 145 493 494 494 145 145 145 199 145 145 179 181 185 185 185 146 146 146 146 146 146 146 146 185 185 185"
+  },
+  {
+   "name": "pps_frag",
+   "smiles": "Cc1ccc(cc1)Sc1ccc(C)cc1",
+   "types": "61 145 145 145 228 145 145 222 228 145 145 145 61 145 145 60 60 60 146 146 146 146 146 146 60 60 60 146 146",
+   "net_charge": -0.115,
+   "formal_charge": 0,
+   "analog": [
+    "C4:228:C(SR) diaryl sulfide",
+    "S7:222:S aryl sulfide",
+    "C8:228:C(SR) diaryl sulfide"
+   ],
+   "foyer": "148 145 145 145 145 145 145 202 145 145 145 145 148 145 145 140 140 140 146 146 146 146 146 146 140 140 140 146 146"
+  },
+  {
+   "name": "tetramethylsilane",
+   "smiles": "C[Si](C)(C)C",
+   "types": "1065 1060 1065 1065 1065 60 60 60 60 60 60 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "trimethylsilane",
+   "smiles": "C[SiH](C)C",
+   "types": "1065 1061 1065 1065 60 60 60 1064 60 60 60 60 60 60",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "trimethylsilanol",
+   "smiles": "C[Si](C)(C)O",
+   "types": "1065 1070 1065 1065 1073 60 60 60 60 60 60 60 60 60 1074",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "methoxytrimethylsilane",
+   "smiles": "CO[Si](C)(C)C",
+   "types": "181 1078 1075 1065 1065 1065 794 794 794 60 60 60 60 60 60 60 60 60",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "pdms_frag",
+   "smiles": "C[Si](C)(C)O[Si](C)(C)O[Si](C)(C)C",
+   "types": "1065 1075 1065 1065 1078 1075 1065 1065 1078 1075 1065 1065 1065 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60",
+   "net_charge": -0.17,
+   "formal_charge": 0,
+   "analog": [
+    "O4:1078:O siloxane",
+    "Si5:1075:Si with 2+ O (siloxane)",
+    "O8:1078:O siloxane"
+   ],
+   "foyer": null
+  },
+  {
+   "name": "phenyltrimethylsilane",
+   "smiles": "C[Si](C)(C)c1ccccc1",
+   "types": "1065 1060 1065 1065 1069 145 145 145 145 145 60 60 60 60 60 60 60 60 60 146 146 146 146 146",
+   "net_charge": 0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "2_methylpyridine",
+   "smiles": "Cc1ccccn1",
+   "types": "670 521 522 523 522 521 520 60 60 60 525 526 525 524",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "670 521 522 523 522 521 520 140 140 140 525 526 525 524"
+  },
+  {
+   "name": "pyrazine",
+   "smiles": "c1cnccn1",
+   "types": "528 528 527 528 528 527 529 529 529 529",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "pyridazine",
+   "smiles": "c1ccnnc1",
+   "types": "539 539 538 537 537 538 541 541 540 540",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  },
+  {
+   "name": "2_methylfuran",
+   "smiles": "Cc1ccco1",
+   "types": "680 567 568 568 567 566 60 60 60 570 570 569",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": "135 567 568 568 567 566 140 140 140 570 570 569"
+  },
+  {
+   "name": "1_methylimidazole",
+   "smiles": "Cn1ccnc1",
+   "types": "662 657 661 660 659 658 666 666 666 665 664 663",
+   "net_charge": -0.0,
+   "formal_charge": 0,
+   "analog": [],
+   "foyer": null
+  }
+ ],
+ "untypable": {
+  "trimethyl_phosphate": {
+   "smiles": "COP(=O)(OC)OC",
+   "reason": "8 atom(s) match no oplsaa atom-type rule: C0(bonded to HHHO), O1(bonded to CP), P2(bonded to OOOO), O3(bonded to P), O4(bonded to CP), C5(bonded to HHHO), O6(bonded to CP), C7(bonded to HHHO). The oplsaa SMARTS table (opls_lt_2024.fdefn) does not cover this chemistry; writing an element placeholder type would give wrong or missing parameters. Choose a force field that covers it (e.g. 'openff'), or extend the SMARTS table."
+  },
+  "guanidine": {
+   "smiles": "NC(N)=N",
+   "reason": "9 atom(s) match no oplsaa atom-type rule: N0(bonded to CHH), C1(bonded to NNN), N2(bonded to CHH), N3(bonded to CH), H4(bonded to N), H5(bonded to N), H6(bonded to N), H7(bonded to N), H8(bonded to N). The oplsaa SMARTS table (opls_lt_2024.fdefn) does not cover this chemistry; writing an element placeholder type would give wrong or missing parameters. Choose a force field that covers it (e.g. 'openff'), or extend the SMARTS table."
+  },
+  "imine": {
+   "smiles": "CC=NC",
+   "reason": "4 atom(s) match no oplsaa atom-type rule: C1(bonded to CHN), N2(bonded to CC), C3(bonded to HHHN), H7(bonded to C). The oplsaa SMARTS table (opls_lt_2024.fdefn) does not cover this chemistry; writing an element placeholder type would give wrong or missing parameters. Choose a force field that covers it (e.g. 'openff'), or extend the SMARTS table."
+  },
+  "thioacetone": {
+   "smiles": "CC(C)=S",
+   "reason": "2 atom(s) match no oplsaa atom-type rule: C1(bonded to CCS), S3(bonded to C). The oplsaa SMARTS table (opls_lt_2024.fdefn) does not cover this chemistry; writing an element placeholder type would give wrong or missing parameters. Choose a force field that covers it (e.g. 'openff'), or extend the SMARTS table."
+  },
+  "methyl_isocyanate": {
+   "smiles": "CN=C=O",
+   "reason": "4 atom(s) match no oplsaa atom-type rule: C0(bonded to HHHN), N1(bonded to CC), C2(bonded to NO), O3(bonded to C). The oplsaa SMARTS table (opls_lt_2024.fdefn) does not cover this chemistry; writing an element placeholder type would give wrong or missing parameters. Choose a force field that covers it (e.g. 'openff'), or extend the SMARTS table."
+  },
+  "trimethylphosphine": {
+   "smiles": "CP(C)C",
+   "reason": "4 atom(s) match no oplsaa atom-type rule: C0(bonded to HHHP), P1(bonded to CCC), C2(bonded to HHHP), C3(bonded to HHHP). The oplsaa SMARTS table (opls_lt_2024.fdefn) does not cover this chemistry; writing an element placeholder type would give wrong or missing parameters. Choose a force field that covers it (e.g. 'openff'), or extend the SMARTS table."
+  },
+  "tmp_oxide": {
+   "smiles": "CP(C)(C)=O",
+   "reason": "5 atom(s) match no oplsaa atom-type rule: C0(bonded to HHHP), P1(bonded to CCCO), C2(bonded to HHHP), C3(bonded to HHHP), O4(bonded to P). The oplsaa SMARTS table (opls_lt_2024.fdefn) does not cover this chemistry; writing an element placeholder type would give wrong or missing parameters. Choose a force field that covers it (e.g. 'openff'), or extend the SMARTS table."
+  },
+  "triphenylphosphate": {
+   "smiles": "O=P(Oc1ccccc1)(Oc1ccccc1)Oc1ccccc1",
+   "reason": "5 atom(s) match no oplsaa atom-type rule: O0(bonded to P), P1(bonded to OOOO), O2(bonded to CP), O9(bonded to CP), O16(bonded to CP). The oplsaa SMARTS table (opls_lt_2024.fdefn) does not cover this chemistry; writing an element placeholder type would give wrong or missing parameters. Choose a force field that covers it (e.g. 'openff'), or extend the SMARTS table."
+  },
+  "azobenzene": {
+   "smiles": "c1ccc(cc1)N=Nc1ccccc1",
+   "reason": "4 atom(s) match no oplsaa atom-type rule: C3(bonded to CCN), N6(bonded to CN), N7(bonded to CN), C8(bonded to CCN). The oplsaa SMARTS table (opls_lt_2024.fdefn) does not cover this chemistry; writing an element placeholder type would give wrong or missing parameters. Choose a force field that covers it (e.g. 'openff'), or extend the SMARTS table."
+  },
+  "hydrazine": {
+   "smiles": "NN",
+   "reason": "6 atom(s) match no oplsaa atom-type rule: N0(bonded to HHN), N1(bonded to HHN), H2(bonded to N), H3(bonded to N), H4(bonded to N), H5(bonded to N). The oplsaa SMARTS table (opls_lt_2024.fdefn) does not cover this chemistry; writing an element placeholder type would give wrong or missing parameters. Choose a force field that covers it (e.g. 'openff'), or extend the SMARTS table."
+  },
+  "dimethyl_sulfate": {
+   "smiles": "COS(=O)(=O)OC",
+   "reason": "7 atom(s) match no oplsaa atom-type rule: C0(bonded to HHHO), O1(bonded to CS), S2(bonded to OOOO), O3(bonded to S), O4(bonded to S), O5(bonded to CS), C6(bonded to HHHO). The oplsaa SMARTS table (opls_lt_2024.fdefn) does not cover this chemistry; writing an element placeholder type would give wrong or missing parameters. Choose a force field that covers it (e.g. 'openff'), or extend the SMARTS table."
+  }
+ }
+}

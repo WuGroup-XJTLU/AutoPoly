@@ -113,7 +113,9 @@ class SubstrateSpec:
         slab_lj: Optional per-role (epsilon kcal/mol, sigma A) override.
         hydroxylate_bottom: Cap bottom-face dangling oxygens with H
                 (default True; both faces are exposed when vacuum=0).
-        slab_seed: RNG seed for the silanol bridge pairing.
+        slab_seed: Optional RNG seed for the silanol bridge pairing. None
+                keeps the historical builder default (42); generate() may
+                fill it from its master seed.
     """
     model: Optional[object] = None
     lt_file: Optional[str] = None
@@ -131,7 +133,7 @@ class SubstrateSpec:
     slab_charges: Optional[dict] = None
     slab_lj: Optional[dict] = None
     hydroxylate_bottom: bool = True
-    slab_seed: int = 42
+    slab_seed: Optional[int] = None
 
     def __post_init__(self) -> None:
         n_sources = sum(
@@ -218,6 +220,11 @@ class SubstrateSpec:
     def is_builder(self) -> bool:
         """True for a built-in surface builder slab (e.g. alpha_quartz)."""
         return self.builder is not None
+
+    @property
+    def effective_slab_seed(self) -> int:
+        """Builder RNG seed actually used (unset keeps the legacy 42)."""
+        return 42 if self.slab_seed is None else int(self.slab_seed)
 
 
 @dataclass

@@ -571,7 +571,7 @@ generate(
 | GAFF | `"gaff"` | Small molecules, drug-like |
 | GAFF2 | `"gaff2"` | Updated GAFF |
 | DREIDING | `"dreiding"` | Generic, metals, inorganics |
-| COMPASS | `"compass"` | Commercial polymers |
+| COMPASS | `"compass"` | Class II: polyolefins, PS, polyethers, PDMS (published parameters) |
 | OpenFF (Sage) | `"openff"` | SMIRNOFF direct perception + NAGL GNN charges (optional install) |
 
 [Force field selection guide →](https://wugroup-xjtlu.github.io/AutoPoly/guides/force-fields/)
@@ -586,9 +586,9 @@ Quick guide:
 - **Small molecules/solvents** → GAFF or GAFF2
 - **Accurate densities** → LOPLS or COMPASS
 - **Exploratory/generic** → DREIDING
-- **Commercial polymers** → COMPASS
+- **Class II (polyolefins, PS, polyethers, PDMS)** → COMPASS
 
-**Note:** Gasteiger charges are assigned automatically for GAFF/GAFF2. For production runs, replace them with AM1-BCC or RESP charges in `system.in.charges`.
+**Note:** partial charges are written per atom in `system.data`, and every chain and molecule sums exactly to its formal charge. GAFF/GAFF2 and DREIDING use Gasteiger charges by default; for production pass `typer_options={"charge_method": "am1bcc"}` (AmberTools) or `"nagl"` (OpenFF NAGL), or edit the charge column of `system.data`.
 
 [Detailed comparison →](https://wugroup-xjtlu.github.io/AutoPoly/guides/force-fields/)
 
@@ -625,7 +625,7 @@ my_polymer/polyethylene/
 ├── system.data            # LAMMPS data file (topology & coordinates)
 ├── system.in.init         # Units, atom/bond/angle styles
 ├── system.in.settings     # Force field parameters
-└── system.in.charges      # Atomic charges
+└── system.in.charges      # per-type charge lines (informational; charges are in system.data)
 ```
 
 Run with LAMMPS by including the pieces from your own input script:

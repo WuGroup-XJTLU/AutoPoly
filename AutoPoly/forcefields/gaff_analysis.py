@@ -11,25 +11,20 @@ creates optimized subsets of the full GAFF parameter set.
 The GAFFAnalyzer class handles:
 - Extraction of atom types from monomer templates
 - Parsing and filtering GAFF force field files
-- Building bond connectivity graphs
-- Inferring angles, dihedrals, and impropers from molecular topology
-- Creating optimized GAFF parameter subsets
-
-Key Features:
-- Analyzes molecular topology from moltemplate .lt files
-- Builds bond graphs to infer force field parameters
-- Filters GAFF parameters to only those used in the system
-- Significantly reduces parameter file size for improved performance
-- Handles inter-monomer bond formation during polymerization
+- Creating GAFF parameter subsets: masses and pair coefficients of the
+  used atom types, plus every bonded rule whose atom types all occur in
+  the system, so the subset yields the same bonded terms as the full file
+  (including the terms between monomers)
 
 Dependencies:
 - Moltemplate .lt files for monomer definitions
-- GAFF force field parameters (gaff.lt)
+- GAFF/GAFF2 force field parameters (gaff.lt for GAFF, gaff2.lt for GAFF2)
 - Standard library modules for file parsing
 
 Created on 2025-01-06
 @author: AutoPy Development Team
 """
+import itertools
 import shutil
 from pathlib import Path
 from typing import Set, Dict, List, Tuple, Optional
@@ -41,6 +36,51 @@ from ..monomers.monomer_processing import (
     extract_atom_types_from_lt,
     parse_bond_graph,
 )
+
+
+
+#: Equivalent atom types of AmberTools parmchk2 (the "EQUA" entries of
+#: dat/antechamber/PARMCHK.DAT, AmberTools 26): a type that has no
+#: parameter of its own for some bond/angle/dihedral/improper uses the
+#: parameter of its equivalent type, in this order of preference. Most of
+#: these are the GAFF2 types (c5, c6, ns, nt, n7, n8, ...), whose torsions
+#: gaff2.dat mostly leaves to parmchk2.
+EQUIVALENT_TYPES: Dict[str, Tuple[str, ...]] = {
+    "hw": ("ho",), "c5": ("c3",), "c6": ("c3",), "cs": ("c",),
+    "ns": ("n",), "nt": ("n",), "n7": ("n3",), "n8": ("n3",), "n9": ("n3",),
+    "nx": ("n4",), "ny": ("n4",), "nz": ("n4",), "n+": ("n4",),
+    "nu": ("nh",), "nv": ("nh",), "ni": ("n",), "nj": ("n",),
+    "nk": ("nx", "n4", "ny"), "nl": ("nx", "n4", "ny"),
+    "nm": ("nh",), "nn": ("nh",), "n5": ("n7", "n3"), "n6": ("n7", "n3"),
+    "np": ("n3",), "nq": ("n3",), "o2": ("o",), "op": ("os",), "oq": ("os",),
+    "sp": ("ss",), "sq": ("ss",),
+}
+
+#: Corresponding atom types of parmchk2 (the "CORR" entries of
+#: PARMCHK.DAT, AmberTools 26) for the GAFF/GAFF2 types whose angles and
+#: torsions gaff.dat/gaff2.dat often lack: small-ring sp3 carbons (cx, cy),
+#: the conjugated pairs (cc/cd, ce/cf, cg/ch, cp/cq, nc/nd, ne/nf, pc/pd,
+#: pe/pf), small-ring sp2 carbons (cu, cv) and conjugated S (sx, sy).
+#: Unlike an equivalent type, a corresponding type is only similar, so it
+#: is used just for terms the file has no rule for (see
+#: GAFFAnalyzer.corresponding_type_rules). Each list is ordered by
+#: parmchk2's torsion penalty, lowest first.
+CORRESPONDING_TYPES: Dict[str, Tuple[str, ...]] = {
+    "cx": ("c3", "cy"), "cy": ("c3", "cx"),
+    "cc": ("cd", "ce", "cf", "c2", "ca", "cp", "cq"),
+    "cd": ("cc", "cf", "ce", "c2", "ca", "cp", "cq"),
+    "ce": ("cc", "cd", "c2", "cf", "ca", "cp", "cq"),
+    "cf": ("cd", "cc", "c2", "ce", "ca", "cp", "cq"),
+    "cp": ("cq", "ca", "c2"), "cq": ("cp", "ca", "c2"),
+    "cg": ("ch", "c1"), "ch": ("cg", "c1"),
+    "cu": ("c2", "ce", "cf", "cc", "cd", "ca"),
+    "cv": ("c2", "ce", "cf", "cc", "cd", "ca"),
+    "nc": ("nd", "nb", "n2", "ne", "nf"), "nd": ("nc", "nb", "n2", "nf", "ne"),
+    "ne": ("nb", "nf", "n2", "nc", "nd"), "nf": ("nb", "ne", "n2", "nd", "nc"),
+    "pc": ("pd", "pb", "p2", "pe", "pf"), "pd": ("pc", "pb", "p2", "pf", "pe"),
+    "pe": ("pb", "pf", "p2", "pc", "pd"), "pf": ("pb", "pe", "p2", "pd", "pc"),
+    "sx": ("s4", "s2", "s6", "sy"), "sy": ("s2", "s6", "sx", "s4"),
+}
 
 
 class GAFFAnalyzer:
@@ -99,10 +139,10 @@ class GAFFAnalyzer:
         return atom_types
 
     def parse_gaff_lt_sections(self, gaff_file: str) -> Dict[str, List[str]]:
-        """Parse gaff.lt file into sections.
+        """Parse a GAFF/GAFF2 parameter file (gaff.lt or gaff2.lt) into sections.
 
         Args:
-            gaff_file: Path to gaff.lt file
+            gaff_file: Path to the parameter file
 
         Returns:
             Dict with section names as keys and list of lines as values:
@@ -306,65 +346,237 @@ class GAFFAnalyzer:
         """
         return self._filter_section_by_atom_types(pair_lines, atom_types, 'pair_coeff')
 
-    def _filter_section_by_topology(
+    def _filter_bonded_section(
         self,
         coeff_lines: List[str],
         def_lines: List[str],
-        used_types: Set[str],
+        atom_types: Set[str],
         reference_prefix: str,
-        normalize_func: callable = None
     ) -> Tuple[List[str], List[str]]:
         """
-        Generic filter for coefficients and definitions based on topology types.
+        Keep the bonded rules that can match the system's atom types.
+
+        A "By Type" rule is kept when each of its atom types is either the
+        wildcard '*' or one of ``atom_types``; a rule naming any other type
+        can never match. The subset therefore generates exactly the same
+        bonds, angles, dihedrals and impropers as the full parameter file,
+        including those that span two monomers (source line order, which
+        decides which rule wins in moltemplate, is preserved).
 
         Args:
-            coeff_lines: Lines from coefficient section
-            def_lines: Lines from definition section
-            used_types: Set of used topology type strings
-            reference_prefix: Reference prefix (e.g., '@bond:', '@angle:')
-            normalize_func: Optional function to normalize type strings for comparison
+            coeff_lines: Lines from the coefficient (In Settings) section
+            def_lines: Lines from the "Data ... By Type" section
+            atom_types: Atom types used in the system
+            reference_prefix: '@bond:', '@angle:', '@dihedral:' or '@improper:'
 
         Returns:
             Tuple of (filtered_coeff_lines, filtered_def_lines)
         """
-        # Identify which references to keep
         keep_refs = set()
-
         for line in def_lines:
             if reference_prefix in line and '@atom:' in line:
-                atom_types = self._extract_atom_types(line)
-                type_str = normalize_func(atom_types) if normalize_func else '-'.join(atom_types)
-
-                if type_str in used_types:
+                types = self._extract_atom_types(line)
+                if all(t == '*' or t in atom_types for t in types):
                     ref_name = self._extract_reference_name(line, reference_prefix)
                     if ref_name:
                         keep_refs.add(ref_name)
+        return (
+            self._filter_lines_by_reference(coeff_lines, keep_refs, reference_prefix),
+            self._filter_lines_by_reference(def_lines, keep_refs, reference_prefix),
+        )
 
-        # Filter using the common filtering logic
-        filtered_coeffs = self._filter_lines_by_reference(coeff_lines, keep_refs, reference_prefix)
-        filtered_defs = self._filter_lines_by_reference(def_lines, keep_refs, reference_prefix)
+    def _equivalent_type_rules(
+        self,
+        coeff_lines: List[str],
+        def_lines: List[str],
+        atom_types: Set[str],
+        reference_prefix: str,
+    ) -> Tuple[List[str], List[str]]:
+        """
+        parmchk2-style rules for the used types that have equivalents.
 
-        return filtered_coeffs, filtered_defs
+        For each "By Type" rule naming an equivalent type (e.g. X-c-n-X for
+        ns -> n), a copy with that type replaced by the used type
+        (X-c-ns-X) is made, carrying the same coefficients. The caller
+        puts these copies before the original rules: moltemplate lets later
+        rules override earlier ones, so a parameter the file defines for
+        the type itself always wins, and the copies only fill the gaps, as
+        parmchk2 does. Copies that would only use less preferred
+        equivalents come first.
 
-    def _normalize_bond_type(self, atom_types: List[str]) -> str:
-        """Normalize bond type by sorting atom types alphabetically."""
-        if len(atom_types) == 2:
-            return '-'.join(sorted(atom_types))
-        return '-'.join(atom_types)
+        Returns:
+            Tuple of (coefficient lines, definition lines) for the copies.
+        """
+        # base type -> [(preference rank, used type)]
+        base_to_used: Dict[str, List[Tuple[int, str]]] = {}
+        for used in sorted(atom_types):
+            for rank, base in enumerate(EQUIVALENT_TYPES.get(used, ())):
+                base_to_used.setdefault(base, []).append((rank, used))
+        if not base_to_used:
+            return [], []
 
-    def _normalize_angle_type(self, atom_types: List[str]) -> str:
-        """Normalize angle type with sorted outer atoms."""
-        if len(atom_types) == 3:
-            center = atom_types[1]
-            outer1, outer2 = atom_types[0], atom_types[2]
-            if outer1 > outer2:
-                outer1, outer2 = outer2, outer1
-            return f"{outer1}-{center}-{outer2}"
-        return '-'.join(atom_types)
+        coeff_by_ref: Dict[str, List[str]] = {}
+        for line in coeff_lines:
+            ref = self._extract_reference_name(line, reference_prefix)
+            if ref:
+                coeff_by_ref.setdefault(ref, []).append(line)
 
-    def _normalize_dihedral_type(self, atom_types: List[str]) -> str:
-        """Normalize dihedral type (order matters for dihedrals)."""
-        return '-'.join(atom_types)
+        rules = []
+        for line in def_lines:
+            if reference_prefix in line and '@atom:' in line:
+                rules.append((line, self._extract_reference_name(line, reference_prefix),
+                              tuple(self._extract_atom_types(line))))
+        existing = {types for _, _, types in rules}
+
+        derived = []  # (worst rank, source position, coeff lines, def line)
+        names = set()
+        for pos, (line, ref, types) in enumerate(rules):
+            if ref not in coeff_by_ref:
+                continue
+            options = [[(0, t)] + base_to_used.get(t, []) for t in types]
+            for combo in itertools.product(*options):
+                new_types = tuple(t for _, t in combo)
+                if new_types == types or new_types in existing:
+                    continue
+                if not all(t == '*' or t in atom_types for t in new_types):
+                    continue
+                label = '-'.join('X' if t == '*' else t for t in new_types)
+                name = f"{label}_eq_{ref}"
+                if name in names:
+                    continue
+                names.add(name)
+                new_atoms = iter(new_types)
+                tokens = []
+                for tok in line.split():
+                    if tok == f'{reference_prefix}{ref}':
+                        tokens.append(f'{reference_prefix}{name}')
+                    elif tok.startswith('@atom:'):
+                        tokens.append(f'@atom:{next(new_atoms)}')
+                    else:
+                        tokens.append(tok)
+                new_def = line[:len(line) - len(line.lstrip())] + ' '.join(tokens) + '\n'
+                coeffs = [' '.join(f'{reference_prefix}{name}'
+                                   if tok == f'{reference_prefix}{ref}' else tok
+                                   for tok in c.split())
+                          for c in coeff_by_ref[ref]]
+                coeffs = [c_old[:len(c_old) - len(c_old.lstrip())] + c_new + '\n'
+                          for c_old, c_new in zip(coeff_by_ref[ref], coeffs)]
+                derived.append((max(r for r, _ in combo), pos, coeffs, new_def))
+
+        derived.sort(key=lambda d: (-d[0], d[1]))
+        return ([c for d in derived for c in d[2]], [d[3] for d in derived])
+
+    def corresponding_type_rules(
+        self, missing: Dict[str, Dict[Tuple[str, ...], int]]
+    ) -> Tuple[str, List[Tuple[str, Tuple[str, ...], str]]]:
+        """
+        parmchk2-style parameters for angles and dihedrals with no rule.
+
+        For each missing term (e.g. the dihedral cc-cd-os-cd of furan, for
+        which gaff.dat has no X-cd-os-X), the rule of the full parameter
+        file that matches it best is chosen, where each position matches
+        exactly, through an equivalent type, through a corresponding type
+        (CORRESPONDING_TYPES) or through a wildcard.  Candidates are
+        ranked by
+        1. the number of corresponding types at the central position(s)
+           (the atoms that define the term most);
+        2. the number of corresponding types and wildcards at the outer
+           positions (a specific rule beats a generic one);
+        3. how far down the correspondence lists the types are;
+        4. the position in the file (later rules are the more specific).
+        For example cx-cx-c3-hc takes hc-c3-c3-c3, and cc-cd-os-cd takes
+        X-c2-os-X, as parmchk2 does.  parmchk2 weighs further penalties
+        (and its choice can depend on the order it meets the terms), so a
+        few choices can differ from its frcmod.
+
+        Args:
+            missing: {"angle"/"dihedral": {atom types: count}} as returned
+                by pipeline.topology_check.missing_bonded_terms.
+
+        Returns:
+            (moltemplate text that adds one rule per filled term to the
+            force-field object, [(kind, atom types, source rule name)]).
+        """
+        entry = FORCE_FIELD_REGISTRY[self.force_field]
+        src = Path(self.path_master) / "moltemplate" / "force_fields" / entry["lt_file"]
+        sections = self.parse_gaff_lt_sections(str(src))
+        settings, by_type, filled = [], {}, []
+        for kind, n_atoms in (("angle", 3), ("dihedral", 4)):
+            targets = sorted(missing.get(kind) or ())
+            if not targets:
+                continue
+            prefix = f"@{kind}:"
+            coeffs: Dict[str, List[str]] = {}
+            for line in sections[f"{kind}_coeffs"]:
+                ref = self._extract_reference_name(line, prefix)
+                if ref and f"{kind}_coeff" in line:
+                    coeffs.setdefault(ref, []).append(line.strip())
+            rules = []
+            for line in sections[f"{kind}_definitions"]:
+                ref = self._extract_reference_name(line, prefix)
+                types = tuple(self._extract_atom_types(line))
+                if ref in coeffs and len(types) == n_atoms:
+                    rules.append((ref, types))
+            for target in targets:
+                best = None
+                for index, (ref, types) in enumerate(rules):
+                    for oriented in (types, types[::-1]):
+                        score = self._correspondence_score(target, oriented)
+                        if score is not None:
+                            key = score + (-index,)
+                            if best is None or key < best[0]:
+                                best = (key, ref)
+                if best is None:
+                    continue
+                ref = best[1]
+                name = f"{'-'.join(target)}_corr_{ref}"
+                settings += [line.replace(f"{prefix}{ref}", f"{prefix}{name}", 1)
+                             for line in coeffs[ref]]
+                atoms = " ".join(f"@atom:{t}" for t in target)
+                by_type.setdefault(kind, []).append(f"{prefix}{name} {atoms}")
+                filled.append((kind, tuple(target), ref))
+        if not filled:
+            return "", []
+        out = [f"# parmchk2-style parameters from corresponding atom types "
+               f"(written by AutoPoly; see GAFFAnalyzer.corresponding_type_rules)",
+               f"{entry['inherits']} {{", '  write_once("In Settings") {']
+        out += [f"    {line}" for line in settings]
+        out.append("  }")
+        for kind, lines in by_type.items():
+            out.append(f'  write_once("Data {kind.capitalize()}s By Type") {{')
+            out += [f"    {line}" for line in lines]
+            out.append("  }")
+        out.append("}")
+        return "\n".join(out) + "\n", filled
+
+    @staticmethod
+    def _correspondence_score(
+        target: Tuple[str, ...], rule: Tuple[str, ...]
+    ) -> Optional[Tuple[int, int, int]]:
+        """
+        (central corresponding types, outer corresponding types plus
+        wildcards, summed correspondence ranks) of matching ``rule`` to
+        ``target`` position by position, or None if it does not match.
+        """
+        central = {1} if len(target) == 3 else {1, 2}
+        n_central = n_outer = rank = 0
+        for pos, (t, r) in enumerate(zip(target, rule)):
+            if r == t or r in EQUIVALENT_TYPES.get(t, ()):
+                continue
+            if r == "*":
+                if pos in central:
+                    return None
+                n_outer += 1
+                continue
+            corr = CORRESPONDING_TYPES.get(t, ())
+            if r not in corr:
+                return None
+            rank += corr.index(r) + 1
+            if pos in central:
+                n_central += 1
+            else:
+                n_outer += 1
+        return (n_central, n_outer, rank)
 
     def _filter_lines_by_reference(
         self,
@@ -392,170 +604,6 @@ class GAFFAnalyzer:
             elif self._should_keep_header_line(line):
                 filtered.append(line)
         return filtered
-
-    def _filter_bond_section(self,
-                            bond_coeff_lines: List[str],
-                            bond_def_lines: List[str],
-                            used_bond_types: Set[str]) -> Tuple[List[str], List[str]]:
-        """Filter bond coefficients and definitions.
-
-        Keep bond if it's in the used_bond_types set.
-
-        Args:
-            bond_coeff_lines: Lines from bond_coeff In Settings section
-            bond_def_lines: Lines from Data Bonds By Type section
-            used_bond_types: Set of explicitly used bond type strings (e.g., "c2-c3", "ce-c2")
-
-        Returns:
-            Tuple of (filtered_coeff_lines, filtered_def_lines)
-        """
-        return self._filter_section_by_topology(
-            bond_coeff_lines, bond_def_lines, used_bond_types,
-            '@bond:', self._normalize_bond_type
-        )
-
-    def _filter_angle_section(self,
-                             angle_coeff_lines: List[str],
-                             angle_def_lines: List[str],
-                             used_angle_types: Set[str]) -> Tuple[List[str], List[str]]:
-        """Filter angle coefficients and definitions.
-
-        Keep angle if it's in the used_angle_types set.
-
-        Args:
-            angle_coeff_lines: Lines from angle_coeff In Settings section
-            angle_def_lines: Lines from Data Angles By Type section
-            used_angle_types: Set of explicitly used angle type strings (e.g., "c2-c3-c", "ce-c2-o")
-
-        Returns:
-            Tuple of (filtered_coeff_lines, filtered_def_lines)
-        """
-        return self._filter_section_by_topology(
-            angle_coeff_lines, angle_def_lines, used_angle_types,
-            '@angle:', self._normalize_angle_type
-        )
-
-    def _filter_dihedral_section(self,
-                                dihedral_coeff_lines: List[str],
-                                dihedral_def_lines: List[str],
-                                used_dihedral_types: Set[str]) -> Tuple[List[str], List[str]]:
-        """Filter dihedral coefficients and definitions with wildcard support.
-
-        GAFF states most torsions with wildcard end atoms, e.g.
-        '@dihedral:X-ca-ca-X @atom:* @atom:ca @atom:ca @atom:*' -- 634 of the
-        2112 dihedral definitions in gaff2.lt are of this form, and for many
-        molecules (benzene, every c3-c3 backbone) they are the *only* torsions
-        available. Exact string matching drops them all, so the subset must
-        match patterns the same way the improper filter does.
-
-        Dihedrals also read the same forwards and backwards: the pattern
-        'ca-ca-os-p5' describes the same torsion as 'p5-os-ca-ca'. Each
-        candidate is therefore tested against the inferred type and its
-        reverse.
-
-        Line order from gaff2.lt is preserved, so wildcard and specific rules
-        reach moltemplate in their original relative order and resolve exactly
-        as they would against the unfiltered file.
-
-        Args:
-            dihedral_coeff_lines: Lines from dihedral_coeff In Settings section
-            dihedral_def_lines: Lines from Data Dihedrals By Type section
-            used_dihedral_types: Set of explicitly used dihedral type strings (e.g., "hc-c3-c2-o")
-
-        Returns:
-            Tuple of (filtered_coeff_lines, filtered_def_lines)
-        """
-        # Parse used dihedral types into lists for wildcard matching
-        used_dihedral_lists = [t.split('-') for t in used_dihedral_types]
-
-        # Identify which references to keep
-        keep_refs = set()
-
-        for line in dihedral_def_lines:
-            if '@dihedral:' in line and '@atom:' in line:
-                pattern_types = self._extract_atom_types(line)
-
-                # Check if this pattern matches any inferred dihedral type,
-                # in either direction
-                for actual_types in used_dihedral_lists:
-                    if (self._matches_with_wildcards(pattern_types, actual_types)
-                            or self._matches_with_wildcards(
-                                pattern_types, actual_types[::-1])):
-                        ref_name = self._extract_reference_name(line, '@dihedral:')
-                        if ref_name:
-                            keep_refs.add(ref_name)
-                        break  # Found a match, no need to check more
-
-        # Filter using the common filtering logic
-        filtered_coeffs = self._filter_lines_by_reference(
-            dihedral_coeff_lines, keep_refs, '@dihedral:')
-        filtered_defs = self._filter_lines_by_reference(
-            dihedral_def_lines, keep_refs, '@dihedral:')
-
-        return filtered_coeffs, filtered_defs
-
-    def _matches_with_wildcards(self, pattern_types: List[str], actual_types: List[str]) -> bool:
-        """Check if actual atom types match a pattern that may contain wildcards.
-
-        GAFF improper definitions use '*' as wildcards that match any atom type.
-        For example, pattern ['*', '*', 'ca', 'ha'] should match ['ca', 'ca', 'ca', 'ha'].
-
-        Args:
-            pattern_types: List of atom types from GAFF definition (may contain '*' wildcards)
-            actual_types: List of actual atom types from molecule topology
-
-        Returns:
-            True if the actual types match the pattern (wildcards match anything)
-        """
-        if len(pattern_types) != len(actual_types):
-            return False
-        for pattern, actual in zip(pattern_types, actual_types):
-            if pattern == '*':
-                continue  # Wildcard matches anything
-            if pattern != actual:
-                return False
-        return True
-
-    def _filter_improper_section(self,
-                                improper_coeff_lines: List[str],
-                                improper_def_lines: List[str],
-                                used_improper_types: Set[str]) -> Tuple[List[str], List[str]]:
-        """Filter improper coefficients and definitions with wildcard support.
-
-        GAFF defines impropers with wildcards like '@improper:X-X-ca-ha @atom:* @atom:* @atom:ca @atom:ha'.
-        This method matches these wildcard patterns against actual improper types from topology.
-
-        Args:
-            improper_coeff_lines: Lines from improper_coeff In Settings section
-            improper_def_lines: Lines from Data Impropers By Type section
-            used_improper_types: Set of explicitly used improper type strings (e.g., "ca-ca-ca-ha")
-
-        Returns:
-            Tuple of (filtered_coeff_lines, filtered_def_lines)
-        """
-        # Parse used improper types into lists for wildcard matching
-        used_improper_lists = [t.split('-') for t in used_improper_types]
-
-        # Identify which references to keep
-        keep_refs = set()
-
-        for line in improper_def_lines:
-            if '@improper:' in line and '@atom:' in line:
-                pattern_types = self._extract_atom_types(line)
-
-                # Check if this pattern matches any inferred improper type
-                for actual_types in used_improper_lists:
-                    if self._matches_with_wildcards(pattern_types, actual_types):
-                        ref_name = self._extract_reference_name(line, '@improper:')
-                        if ref_name:
-                            keep_refs.add(ref_name)
-                        break  # Found a match, no need to check more
-
-        # Filter using the common filtering logic
-        filtered_coeffs = self._filter_lines_by_reference(improper_coeff_lines, keep_refs, '@improper:')
-        filtered_defs = self._filter_lines_by_reference(improper_def_lines, keep_refs, '@improper:')
-
-        return filtered_coeffs, filtered_defs
 
     def _extract_bonds_from_monomers(self, monomer_files: List[str]) -> Set[str]:
         """Extract bond type pairs from monomer .lt files.
@@ -587,132 +635,12 @@ class GAFFAnalyzer:
 
         return used_bonds
 
-    def _build_bond_graph(self, filepath: str) -> Dict[str, Tuple[str, List[str]]]:
-        """Build a bond connectivity graph from a monomer .lt file.
-
-        Args:
-            filepath: Path to monomer .lt file
-
-        Returns:
-            Dictionary mapping atom_id -> (atom_type, [neighbor_atom_ids])
-        """
-        try:
-            return parse_bond_graph(filepath)
-        except Exception as e:
-            logger.warning(f"  Warning: Could not build bond graph from {filepath}: {e}")
-            return {}
-
-    def _infer_angles_from_graph(self, bond_graph: Dict) -> Set[str]:
-        """Infer angle types from bond connectivity graph.
-
-        For each atom with 2+ neighbors, generates all angle combinations
-        with that atom as the center.
-
-        Args:
-            bond_graph: Dict mapping atom_id -> (atom_type, [neighbor_ids])
-
-        Returns:
-            Set of angle type strings like "c2-c3-c", "ce-c2-o", etc.
-        """
-        angles = set()
-
-        for center_id, (center_type, neighbors) in bond_graph.items():
-            if len(neighbors) >= 2:
-                # Generate all angle combinations with this central atom
-                for i in range(len(neighbors)):
-                    for j in range(i+1, len(neighbors)):
-                        atom1_type = bond_graph[neighbors[i]][0]
-                        atom2_type = bond_graph[neighbors[j]][0]
-
-                        # Create angle type string (atom1-center-atom2)
-                        # Normalize: put smaller (alphabetically) atom type first
-                        if atom1_type <= atom2_type:
-                            angle_type = f"{atom1_type}-{center_type}-{atom2_type}"
-                        else:
-                            angle_type = f"{atom2_type}-{center_type}-{atom1_type}"
-                        angles.add(angle_type)
-
-        return angles
-
-    def _infer_dihedrals_from_graph(self, bond_graph: Dict) -> Set[str]:
-        """Infer dihedral types from bond connectivity graph.
-
-        For each bond as the central bond, finds all atoms bonded to each end
-        and generates dihedral combinations.
-
-        Args:
-            bond_graph: Dict mapping atom_id -> (atom_type, [neighbor_ids])
-
-        Returns:
-            Set of dihedral type strings like "hc-c3-c2-o", etc.
-        """
-        dihedrals = set()
-
-        # For each bond as central bond
-        for atom1_id, (atom1_type, neighbors1) in bond_graph.items():
-            for atom2_id in neighbors1:
-                atom2_type = bond_graph[atom2_id][0]
-
-                # Find atoms bonded to atom1 (excluding atom2)
-                outer_atoms_1 = [n for n in neighbors1 if n != atom2_id]
-
-                # Find atoms bonded to atom2 (excluding atom1)
-                neighbors2 = bond_graph[atom2_id][1]
-                outer_atoms_2 = [n for n in neighbors2 if n != atom1_id]
-
-                # Generate all dihedrals: outer1-atom1-atom2-outer2
-                for outer1 in outer_atoms_1:
-                    outer1_type = bond_graph[outer1][0]
-                    for outer2 in outer_atoms_2:
-                        outer2_type = bond_graph[outer2][0]
-                        dihedral_type = f"{outer1_type}-{atom1_type}-{atom2_type}-{outer2_type}"
-                        dihedrals.add(dihedral_type)
-
-        return dihedrals
-
-    def _infer_impropers_from_graph(self, bond_graph: Dict) -> Set[str]:
-        """Infer improper types from bond connectivity graph.
-
-        For each atom with 3+ neighbors (central atom of improper),
-        generates all improper combinations.
-
-        GAFF improper convention: atom1-atom2-CENTER-atom4
-        The central trigonal atom is at position 3 (index 2).
-        Example: @improper:X-X-ca-ha has ca as the central atom at position 3.
-
-        Args:
-            bond_graph: Dict mapping atom_id -> (atom_type, [neighbor_ids])
-
-        Returns:
-            Set of improper type strings like "ca-ca-ca-ha", etc.
-        """
-        impropers = set()
-
-        # For each atom with 3+ neighbors as central atom
-        for center_id, (center_type, neighbors) in bond_graph.items():
-            if len(neighbors) >= 3:
-                # Generate all improper combinations (3 neighbors at a time)
-                for i in range(len(neighbors)):
-                    for j in range(i+1, len(neighbors)):
-                        for k in range(j+1, len(neighbors)):
-                            # Get the three connected atom types
-                            atom1_type = bond_graph[neighbors[i]][0]
-                            atom2_type = bond_graph[neighbors[j]][0]
-                            atom3_type = bond_graph[neighbors[k]][0]
-
-                            # Create improper type: atom1-atom2-CENTER-atom3
-                            # GAFF convention: central atom is at position 3 (index 2)
-                            improper_type = f"{atom1_type}-{atom2_type}-{center_type}-{atom3_type}"
-                            impropers.add(improper_type)
-
-        return impropers
-
     def _get_available_bond_types(self, gaff_file: str) -> Set[str]:
         """
-        Parse gaff.lt to get all available bond types.
+        Parse the parameter file to get all available bond types.
 
         Args:
-            gaff_file: Path to gaff.lt file
+            gaff_file: Path to gaff.lt or gaff2.lt
 
         Returns:
             Set of available bond type strings (normalized alphabetically)
@@ -816,47 +744,61 @@ class GAFFAnalyzer:
                 continue
             f.write(f"{line}")
 
-    # Class name declared by the source parameter file (gaff2.lt).
-    SOURCE_CLASS_NAME = "GAFF2"
+    @staticmethod
+    def _read_declared_class(gaff_src: str) -> Optional[str]:
+        """Return the moltemplate class name declared by a parameter file.
+
+        The declaration is the first non-comment line of the form "CLASS {"
+        (e.g. "GAFF {" in gaff.lt or "GAFF2 {" in gaff2.lt).
+        """
+        with open(gaff_src, 'r') as f:
+            for line in f:
+                stripped = line.strip()
+                if not stripped or stripped.startswith('#'):
+                    continue
+                if stripped.endswith('{') and ' ' not in stripped[:-1].strip():
+                    return stripped[:-1].strip()
+        return None
 
     def _install_full_fallback(self, gaff_src: str) -> None:
         """Install the unfiltered parameter file when subsetting is not possible.
 
         The fallback has to satisfy the same contract the monomer .lt files were
         written against (see write_lt_header / FORCE_FIELD_REGISTRY): a
-        force_field="gaff" monomer says 'import "gaff.lt"' and 'inherits GAFF'.
-        Neither matches the source, because gaff2.lt is used for both GAFF and
-        GAFF2 (atom typing uses GAFF2 types) and it declares "GAFF2 {". Copying
-        it under its own name leaves the build unable to resolve the import or
-        the class, so the file is written under the name the monomers import
-        with its class declaration renamed to the one they inherit.
+        force_field="gaff" monomer says 'import "gaff.lt"' and 'inherits GAFF',
+        while a force_field="gaff2" monomer says 'import "gaff2.lt"' and
+        'inherits GAFF2'. The file is therefore written under the name the
+        monomers import. If the source file declares a different class name
+        than the registry's "inherits" entry, the class declaration is renamed
+        so the build can resolve both the import and the inheritance.
 
         Args:
-            gaff_src: Path to the full source parameter file (gaff2.lt).
+            gaff_src: Path to the registry-selected full parameter file.
 
         Raises:
             GenerationError: If the source file is missing.
         """
         if not Path(gaff_src).exists():
             raise GenerationError(
-                f"GAFF force field file not found: {gaff_src}. "
+                f"GAFF/GAFF2 force field file not found: {gaff_src}. "
                 f"Please ensure {Path(gaff_src).name} is installed in moltemplate/"
             )
 
         entry = FORCE_FIELD_REGISTRY[self.force_field]
         dst = Path(self.path_cwd) / entry["lt_file"]
         dst_class = entry["inherits"]
+        source_class = self._read_declared_class(gaff_src) or dst_class
 
         # A previous run can leave this name as a symlink to gaff_subset.lt;
         # copying onto it would write through the link instead of replacing it.
         if dst.is_symlink() or dst.exists():
             dst.unlink()
 
-        if dst_class == self.SOURCE_CLASS_NAME:
+        if dst_class == source_class:
             shutil.copy(gaff_src, str(dst))
         else:
-            open_brace = f"{self.SOURCE_CLASS_NAME} {{"
-            close_comment = f"}} # {self.SOURCE_CLASS_NAME}"
+            open_brace = f"{source_class} {{"
+            close_comment = f"}} # {source_class}"
             with open(gaff_src, 'r') as fin, open(dst, 'w') as fout:
                 for line in fin:
                     if line.startswith(open_brace):
@@ -870,31 +812,39 @@ class GAFFAnalyzer:
                     f"(class {dst_class})")
 
     def create_gaff_subset(self, model=None, monomer_files: Optional[List[str]] = None) -> None:
-        """Create a subset of GAFF parameters based on the models.
+        """Create a subset of GAFF/GAFF2 parameters based on the models.
 
-        This method analyzes the topology used in the monomer files and
-        creates a filtered version of gaff.lt containing only the parameters
-        relevant to those specific bond/angle/dihedral/improper types.
+        This method collects the atom types used in the monomer files and
+        creates a filtered version of the force field's parameter file
+        (gaff.lt for GAFF, gaff2.lt for GAFF2) containing only the parameters
+        that can apply to those atom types.
 
         Process:
             1. Extract monomer file paths from model
-            2. Extract actual bond types from monomer files
-            3. Build bond graphs and infer angle/dihedral/improper types
-            4. Parse the full gaff.lt file into sections
-            5. Filter each section to keep only used parameter types
-            6. Write gaff_subset.lt to working directory and symlink to gaff.lt
+            2. Extract the atom types used in the monomer files
+            3. Warn about intra-monomer bonds without parameters
+            4. Parse the full parameter file into sections
+            5. Keep the masses/pair coefficients of the used atom types and
+               every bonded rule whose atom types all occur in the system
+               (wildcards allowed), so the subset gives the same bonded
+               terms as the full file, including those between monomers
+            6. Write gaff_subset.lt to working directory and symlink to the
+               registered lt_file (gaff.lt or gaff2.lt)
 
-        Falls back to full gaff.lt if no parameters found or errors occur.
+        Falls back to the full parameter file if no parameters found or
+        errors occur.
 
         Args:
             model: Model object containing sequence information with monomer file names
             monomer_files: Explicit list of monomer .lt file paths (takes
                 precedence over model-derived paths)
         """
-        # Determine source file based on force field
-        # Use GAFF2 for both "gaff" and "gaff2" force fields since atom typing uses GAFF2 types
-        # (assigned outside the try so the fallback handler can always read it)
-        gaff_src = str(Path(self.path_master) / "moltemplate" / "force_fields" / "gaff2.lt")
+        # Use this force field's own parameter file, as recorded in the
+        # registry: gaff.lt for GAFF and gaff2.lt for GAFF2. (assigned outside
+        # the try so the fallback handler can always read it)
+        entry = FORCE_FIELD_REGISTRY[self.force_field]
+        gaff_src = str(Path(self.path_master) / "moltemplate" / "force_fields"
+                       / entry["lt_file"])
 
         try:
             # Use gaff_subset.lt as output for both (symlink will handle naming)
@@ -903,7 +853,7 @@ class GAFFAnalyzer:
             # Check if source file exists
             if not Path(gaff_src).exists():
                 raise GenerationError(
-                    f"GAFF force field file not found: {gaff_src}. "
+                    f"GAFF/GAFF2 force field file not found: {gaff_src}. "
                     f"Please ensure {Path(gaff_src).name} is installed in moltemplate/"
                 )
 
@@ -933,67 +883,21 @@ class GAFFAnalyzer:
                 self._install_full_fallback(gaff_src)
                 return
 
-            # Step 3: Extract bond types from monomers and add inter-monomer possibilities
-            logger.info("  Extracting bond types from monomers...")
-            used_bond_types = self._extract_bonds_from_monomers(monomer_files)
-            logger.info(f"  Found {len(used_bond_types)} unique intra-monomer bond types: {sorted(used_bond_types)}")
-
-            # For bonds, include all possible atom type combinations to handle inter-monomer connections
-            # This is conservative but ensures we don't miss bonds formed during polymerization
-            all_atom_type_pairs = set()
-            atom_list = sorted(atom_types)
-            for i in range(len(atom_list)):
-                for j in range(i, len(atom_list)):
-                    all_atom_type_pairs.add(f"{atom_list[i]}-{atom_list[j]}")
-
-            # Merge: explicit intra-monomer bonds + all possible combinations for inter-monomer
-            used_bond_types.update(all_atom_type_pairs)
-            logger.info(f"  Total bond types (including inter-monomer possibilities): {len(used_bond_types)}")
-
-            # Step 4: Build bond graphs and infer angles/dihedrals/impropers
-            logger.info("  Inferring angles, dihedrals, and impropers from bond connectivity...")
-            used_angle_types = set()
-            used_dihedral_types = set()
-            used_improper_types = set()
-
-            for monofile in monomer_files:
-                try:
-                    graph = self._build_bond_graph(monofile)
-                    if graph:
-                        # Infer angles
-                        angles = self._infer_angles_from_graph(graph)
-                        used_angle_types.update(angles)
-
-                        # Infer dihedrals
-                        dihedrals = self._infer_dihedrals_from_graph(graph)
-                        used_dihedral_types.update(dihedrals)
-
-                        # Infer impropers
-                        impropers = self._infer_impropers_from_graph(graph)
-                        used_improper_types.update(impropers)
-                except Exception as e:
-                    logger.warning(f"    Warning: Could not process {monofile}: {e}")
-                    continue
-
-            logger.info(f"  Found {len(used_angle_types)} unique angle types")
-
-            # Validate that required bond parameters exist in GAFF
-            # Only check the explicitly used bonds (not all possible combinations)
+            # Step 3: Check that the bonds inside the monomers have parameters
             explicit_bonds = self._extract_bonds_from_monomers(monomer_files)
+            logger.info(f"  Found {len(explicit_bonds)} unique intra-monomer bond types: {sorted(explicit_bonds)}")
             is_valid, errors = self.validate_parameter_coverage(explicit_bonds, gaff_src)
             if not is_valid:
                 logger.warning("  Parameter validation warnings:")
                 for err in errors:
                     logger.warning(f"    {err}")
                 logger.warning("  Some bond types may cause moltemplate errors.")
-            logger.info(f"  Found {len(used_dihedral_types)} unique dihedral types")
-            logger.info(f"  Found {len(used_improper_types)} unique improper types")
 
-            # Step 5: Parse gaff.lt
-            logger.info("  Parsing gaff.lt structure...")
+            # Step 4: Parse the parameter file
+            logger.info("  Parsing the parameter file structure...")
             sections = self.parse_gaff_lt_sections(gaff_src)
 
-            # Step 6: Filter each section
+            # Step 5: Filter each section
             logger.info("  Filtering parameter sections...")
 
             # Filter masses (still needs atom_types)
@@ -1005,40 +909,38 @@ class GAFFAnalyzer:
             filtered_pairs = self._filter_pair_coeffs_section(sections['pair_coeffs'], atom_types)
             logger.info(f"    Pair coeffs: {len([l for l in filtered_pairs if 'pair_coeff' in l])} entries")
 
-            # Filter bonds (now uses explicit bond types)
-            filtered_bond_coeffs, filtered_bond_defs = self._filter_bond_section(
-                sections['bond_coeffs'], sections['bond_definitions'], used_bond_types
-            )
-            logger.info(f"    Bonds: {len([l for l in filtered_bond_coeffs if 'bond_coeff' in l])} coeffs, "
-                       f"{len([l for l in filtered_bond_defs if '@bond:' in l])} defs")
+            # Filter bonded terms: keep every rule whose atom types all occur
+            # in the system (terms spanning two monomers included)
+            filtered = {}
+            for kind in ("bond", "angle", "dihedral", "improper"):
+                coeffs, defs = self._filter_bonded_section(
+                    sections[f'{kind}_coeffs'], sections[f'{kind}_definitions'],
+                    atom_types, f'@{kind}:'
+                )
+                # parmchk2-style copies for equivalent types (before the
+                # original rules, so the file's own parameters win)
+                eq_coeffs, eq_defs = self._equivalent_type_rules(
+                    sections[f'{kind}_coeffs'], sections[f'{kind}_definitions'],
+                    atom_types, f'@{kind}:'
+                )
+                filtered[kind] = (coeffs + eq_coeffs, eq_defs + defs)
+                logger.info(
+                    f"    {kind.capitalize()}s: "
+                    f"{len([l for l in coeffs if f'{kind}_coeff' in l])} coeffs, "
+                    f"{len([l for l in defs if f'@{kind}:' in l])} defs, "
+                    f"{len(eq_defs)} from equivalent types"
+                )
+            filtered_bond_coeffs, filtered_bond_defs = filtered["bond"]
+            filtered_angle_coeffs, filtered_angle_defs = filtered["angle"]
+            filtered_dihedral_coeffs, filtered_dihedral_defs = filtered["dihedral"]
+            filtered_improper_coeffs, filtered_improper_defs = filtered["improper"]
 
-            # Filter angles (now uses explicit angle types)
-            filtered_angle_coeffs, filtered_angle_defs = self._filter_angle_section(
-                sections['angle_coeffs'], sections['angle_definitions'], used_angle_types
-            )
-            logger.info(f"    Angles: {len([l for l in filtered_angle_coeffs if 'angle_coeff' in l])} coeffs, "
-                       f"{len([l for l in filtered_angle_defs if '@angle:' in l])} defs")
-
-            # Filter dihedrals (now uses explicit dihedral types)
-            filtered_dihedral_coeffs, filtered_dihedral_defs = self._filter_dihedral_section(
-                sections['dihedral_coeffs'], sections['dihedral_definitions'], used_dihedral_types
-            )
-            logger.info(f"    Dihedrals: {len([l for l in filtered_dihedral_coeffs if 'dihedral_coeff' in l])} coeffs, "
-                       f"{len([l for l in filtered_dihedral_defs if '@dihedral:' in l])} defs")
-
-            # Filter impropers (now uses explicit improper types)
-            filtered_improper_coeffs, filtered_improper_defs = self._filter_improper_section(
-                sections['improper_coeffs'], sections['improper_definitions'], used_improper_types
-            )
-            logger.info(f"    Impropers: {len([l for l in filtered_improper_coeffs if 'improper_coeff' in l])} coeffs, "
-                       f"{len([l for l in filtered_improper_defs if '@improper:' in l])} defs")
-
-            # Step 4: Write gaff_subset.lt
+            # Step 6: Write gaff_subset.lt
             logger.info(f"  Writing {gaff_dst}...")
 
             with open(gaff_dst, 'w') as f:
                 # Header
-                ff_name = "GAFF2" if self.force_field == "gaff2" else "GAFF"
+                ff_name = entry["inherits"]
                 f.write(f"# {ff_name} Force Field Subset\n")
                 f.write(f"# Generated by AutoPoly from {gaff_src}\n")
                 f.write(f"# Atom types used: {', '.join(sorted(atom_types))}\n")
@@ -1106,7 +1008,7 @@ class GAFFAnalyzer:
                     self._write_section_lines(f, sections['init'])
                     f.write("  } #end of init parameters\n\n")
 
-                ff_name = "GAFF2" if self.force_field == "gaff2" else "GAFF"
+                ff_name = entry["inherits"]
                 f.write(f"}} # {ff_name}\n")
 
             # Calculate file size reduction
@@ -1117,8 +1019,9 @@ class GAFFAnalyzer:
             logger.info(f"  Successfully created gaff_subset.lt")
             logger.info(f"  File size: {original_size} -> {subset_size} bytes ({reduction:.1f}% reduction)")
 
-            # Create symlink from gaff.lt or gaff2.lt to gaff_subset.lt for monomer compatibility
-            gaff_link_name = "gaff2.lt" if self.force_field == "gaff2" else "gaff.lt"
+            # Create symlink from the registered lt_file (gaff.lt or gaff2.lt)
+            # to gaff_subset.lt for monomer compatibility
+            gaff_link_name = entry["lt_file"]
             gaff_link = str(Path(self.path_cwd) / gaff_link_name)
             if Path(gaff_link).exists():
                 Path(gaff_link).unlink()

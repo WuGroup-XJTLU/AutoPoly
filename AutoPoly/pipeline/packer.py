@@ -24,17 +24,18 @@ The BoxPacker:
 Created on 2026-07-30
 @author: zwu
 """
+import re
 import shutil
 import subprocess
 from pathlib import Path
 from typing import Optional, Union
 
-import numpy as np
 
 from ..core.system import logger
 from ..core.conf import FORCE_FIELD_REGISTRY
 from ..core.exceptions import WorkflowError
-from ..core.file_management import get_rid_of_lj_cut_coul_long, mv_files
+from ..core.file_management import (
+    get_rid_of_lj_cut_coul_long, mv_files, order_hbond_pair_coeffs)
 from ..forcefields.force_field import ForceFieldManager
 from ..packing import (
     BoxSpec,
@@ -43,6 +44,12 @@ from ..packing import (
     get_strategy,
 )
 from .units import UnitLibrary
+from .topology_check import format_missing, missing_bonded_terms
+from ..monomers.monomer_processing import extract_atom_types_from_lt
+
+#: Force fields typed from SMARTS tables and parameterized by rules
+#: (OpenFF writes every term explicitly).
+_TABLE_FORCE_FIELDS = ("oplsaa", "lopls", "gaff", "gaff2", "dreiding", "compass")
 
 MOLTEMPLATE_DIRNAME = "moltemplate"
 
@@ -80,7 +87,9 @@ class BoxPacker:
             box_size: Explicit cubic box side (Angstrom); None = auto-size.
             mc_max_attempts: Max random placement attempts per instance.
             monomer_density: Target monomer density (monomers/A^3) for box sizing.
-            rng_seed: Optional seed for reproducible stochastic strategies.
+            rng_seed: Optional packing-stream seed for reproducible
+                      stochastic strategies. generate() passes the derived
+                      packing sub-seed here.
             run_moltemplate: Run moltemplate + post-processing (False = stop
                              after writing system.lt; useful for testing).
             substrate: Optional SubstrateSpec (required by the
@@ -152,9 +161,14 @@ class BoxPacker:
         # 4. moltemplate + validation + post-processing
         if self.run_moltemplate:
             self._run_moltemplate_and_validate(units.force_field)
+            if self._add_corresponding_type_rules(units):
+                logger.info("Running moltemplate again with the added parameters")
+                self._run_moltemplate_and_validate(units.force_field)
             self._patch_in_init_styles()
+            self._warn_missing_bonded_terms(units)
             logger.info("Processing output files")
             get_rid_of_lj_cut_coul_long(self.moltemplate_dir)
+            order_hbond_pair_coeffs(self.moltemplate_dir)
             cross = None
             if units.filler_units:
                 cross = self._write_cross_terms(units)
@@ -354,7 +368,7 @@ class BoxPacker:
             slab_types=spec.slab_types,
             slab_charges=spec.slab_charges,
             slab_lj=spec.slab_lj,
-            seed=spec.slab_seed,
+            seed=spec.effective_slab_seed,
             pair_substyle=self._film_pair_substyle(force_field),
             bond_substyle=self._film_bond_substyle(force_field),
         )
@@ -383,17 +397,9 @@ class BoxPacker:
             path_master=self.path_master,
             path_moltemplatesrc=self.path_moltemplatesrc,
             force_field=force_field,
-            ff_modify_dihedral=np.array(
-                [0.6446926386, -0.2143420172, 0.1782194073, 0.0]
-            ),
             monomer_files=monomer_paths,
         )
         ff_manager.make_force_field_lt()
-
-        # Modify alkyl dihedral coefficients if needed (oplsaa only; LOPLS has
-        # optimized alkyl dihedrals built in, other FFs use their own)
-        if force_field == "oplsaa":
-            ff_manager.FFmodify_alkyl_dihedral_oplsaa()
 
     def _write_init_only_force_field(self, force_field: str) -> None:
         """Host FF .lt with only its write_once("In Init") block."""
@@ -850,12 +856,16 @@ run             10000
     def _patch_in_init_styles(self) -> None:
         """
         Replace hybrid bond/angle/dihedral/improper styles with their
-        'none' form when system.data contains zero records of that kind.
+        'none' form when system.data contains zero records of that kind,
+        and comment out that kind's coefficient lines in system.in.settings.
 
         LAMMPS aborts when a hybrid sub-style is unused (e.g.
         'Improper hybrid sub-style cvff is not used'), which happens for
         any improper-free system (e.g. polyethylene films) because the
-        force-field .lt always declares hybrid styles.
+        force-field .lt always declares hybrid styles. With the style set
+        to 'none', a remaining coefficient line (moltemplate writes one for
+        every rule in the parameter file, used or not) aborts LAMMPS with
+        'Improper_coeff command before improper_style is defined'.
         """
         data_path = self.moltemplate_dir / "system.data"
         init_path = self.moltemplate_dir / "system.in.init"
@@ -867,7 +877,7 @@ run             10000
             if len(parts) == 2 and parts[0].isdigit():
                 counts[parts[1]] = int(parts[0])
         lines = init_path.read_text().splitlines()
-        changed = False
+        unused = set()
         for k, line in enumerate(lines):
             stripped = line.strip()
             for kind, style_cmd in self._STYLE_KINDS:
@@ -879,9 +889,106 @@ run             10000
                         f"'{stripped}' -> '{style_cmd} none'"
                     )
                     lines[k] = f"{style_cmd}  none"
-                    changed = True
-        if changed:
-            init_path.write_text("\n".join(lines) + "\n")
+                    unused.add(kind)
+        if not unused:
+            return
+        init_path.write_text("\n".join(lines) + "\n")
+
+        settings_path = self.moltemplate_dir / "system.in.settings"
+        if not settings_path.is_file():
+            return
+        settings = settings_path.read_text().splitlines()
+        n_commented = 0
+        for k, line in enumerate(settings):
+            words = line.split()
+            if words and words[0] in {f"{kind}_coeff" for kind in unused}:
+                settings[k] = f"# {line}  # unused: no {words[0][:-6]}s in system.data"
+                n_commented += 1
+        if n_commented:
+            logger.info(
+                f"Commented out {n_commented} unused coefficient line(s) "
+                f"for {sorted(unused)} in system.in.settings"
+            )
+            settings_path.write_text("\n".join(settings) + "\n")
+
+    def _missing_organic_terms(self, units: UnitLibrary):
+        """
+        Angles/dihedrals of the organic units that moltemplate left out of
+        system.data (see topology_check), or None without a data file.
+        Only the organic units' atom types are checked (inorganic
+        slabs/particles legitimately have none).
+        """
+        data_path = self.moltemplate_dir / "system.data"
+        if not data_path.is_file():
+            return None
+        type_names = set()
+        for rel in units.monomer_files:
+            path = self.moltemplate_dir / rel
+            if path.is_file():
+                type_names |= extract_atom_types_from_lt(str(path))
+        return missing_bonded_terms(data_path, type_names)
+
+    def _add_corresponding_type_rules(self, units: UnitLibrary) -> bool:
+        """
+        GAFF/GAFF2: parameters for the angles/dihedrals moltemplate left
+        out, taken from corresponding atom types as parmchk2 does (e.g.
+        X-c2-os-X for the cc-cd-os-cd torsion of furan).  They are written
+        to <ff>_corresponding.lt, imported by system.lt after the force
+        field.  Returns whether any were added (moltemplate must then run
+        again).
+        """
+        if units.force_field not in ("gaff", "gaff2") or not units.monomer_files:
+            return False
+        missing = self._missing_organic_terms(units)
+        if not missing or not any(missing.values()):
+            return False
+        from ..forcefields.gaff_analysis import GAFFAnalyzer
+        text, filled = GAFFAnalyzer(
+            str(self.moltemplate_dir), self.path_master, units.force_field
+        ).corresponding_type_rules(missing)
+        if not filled:
+            return False
+
+        ff_lt = FORCE_FIELD_REGISTRY[units.force_field]["lt_file"]
+        corr_lt = f"{Path(ff_lt).stem}_corresponding.lt"
+        (self.moltemplate_dir / corr_lt).write_text(text)
+        system_lt = self.moltemplate_dir / "system.lt"
+        lines = system_lt.read_text().splitlines(keepends=True)
+        at = next((i + 1 for i, line in enumerate(lines)
+                   if line.strip() == f'import "{ff_lt}"'), 0)
+        lines.insert(at, f'import "{corr_lt}"\n')
+        system_lt.write_text("".join(lines))
+
+        shown = [f"{'-'.join(types)} x{missing[kind][types]} <- {source}"
+                 for kind, types, source in filled]
+        more = f", ... ({len(shown)} in all)" if len(shown) > 12 else ""
+        logger.warning(
+            f"{units.force_field} has no parameters for {len(filled)} "
+            f"angle/dihedral type(s) of this system; using those of "
+            f"corresponding atom types, as parmchk2 does: "
+            f"{', '.join(shown[:12])}{more}. These are approximate "
+            f"(listed in {corr_lt}); fit them if the terms matter."
+        )
+        return True
+
+    def _warn_missing_bonded_terms(self, units: UnitLibrary) -> None:
+        """
+        Warn when moltemplate left angles/dihedrals out of system.data.
+
+        moltemplate only creates a term when a "By Type" rule matches its
+        atom types, so a combination the force field has no parameters for
+        is silently missing.
+        """
+        if units.force_field not in _TABLE_FORCE_FIELDS or not units.monomer_files:
+            return
+        missing = self._missing_organic_terms(units)
+        if missing and any(missing.values()):
+            logger.warning(
+                f"No {units.force_field} parameters for "
+                f"{format_missing(missing)}: moltemplate left these terms "
+                "out of system.data. Check whether the force field covers "
+                "this chemistry, or add the missing parameters."
+            )
 
     # ------------------------------------------------------------------
     # Step 4: moltemplate + validation + post-processing
@@ -892,7 +999,7 @@ run             10000
         self.invoke_moltemplate()
         self._validate_moltemplate_output(force_field)
         self._check_required_files()
-        self._log_gaff_charges_warning(force_field)
+        self._reconcile_charges_file(force_field)
 
     def invoke_moltemplate(self) -> None:
         """
@@ -985,13 +1092,76 @@ run             10000
                 "Check that polymer .lt files and system.lt are properly formatted"
             )
 
-    def _log_gaff_charges_warning(self, force_field: str) -> None:
-        """Log the legacy warning about missing charges for GAFF."""
-        if force_field == "gaff":
-            charges_file = self.moltemplate_dir / "system.in.charges"
-            if not charges_file.exists():
-                logger.warning("Note: system.in.charges not generated for GAFF")
-                logger.warning(
-                    "GAFF requires manual charge calculation using AM1-BCC or RESP"
-                )
-                logger.warning("All atomic charges are currently set to 0.00")
+    _SET_TYPE_CHARGE = re.compile(r"^\s*set\s+type\s+(\d+)\s+charge\s+(\S+)")
+
+    def _reconcile_charges_file(self, force_field: str) -> None:
+        """
+        Keep system.in.charges from overriding the charges in system.data.
+
+        The per-atom charges in system.data are authoritative (stage 2
+        neutralizes every chain and molecule).  moltemplate also writes the
+        OPLS-AA/L-OPLS per-type charges ("set type N charge q") into
+        system.in.charges; that file is left alone while it agrees with
+        system.data and replaced by a comment-only file when it does not
+        (an input script that includes it would undo the neutralization).
+        COMPASS gets a comment-only file too: its bond-increment charges
+        used to exist only there and are now in system.data.
+        """
+        path = self.moltemplate_dir / "system.in.charges"
+        data_path = self.moltemplate_dir / "system.data"
+        if not data_path.is_file():
+            return
+        if not path.is_file():
+            if force_field == "compass":
+                path.write_text(self._charges_note(
+                    "COMPASS bond-increment charges are summed per atom by "
+                    "AutoPoly (stage 2)."))
+            return
+        init_path = self.moltemplate_dir / "system.in.init"
+        if not (init_path.is_file() and re.search(
+                r"^\s*atom_style\s+full\b", init_path.read_text(), re.M)):
+            return
+        per_type = {}
+        for line in path.read_text().splitlines():
+            m = self._SET_TYPE_CHARGE.match(line)
+            if m:
+                per_type[int(m[1])] = float(m[2])
+        conflicts = set()
+        for atom_type, charge in self._data_atom_charges(data_path):
+            q = per_type.get(atom_type)
+            if q is not None and abs(q - charge) > 5e-5:
+                conflicts.add(atom_type)
+        if conflicts:
+            path.write_text(self._charges_note(
+                f"so {len(conflicts)} atom type(s) carry charges that differ "
+                "from the per-type charges of the force field."))
+            logger.info(
+                "system.in.charges: per-type charges differ from the "
+                f"neutralized per-atom charges for {len(conflicts)} type(s); "
+                "replaced by a comment-only file (charges are in system.data)"
+            )
+
+    @staticmethod
+    def _charges_note(reason: str) -> str:
+        return (
+            "# Partial charges are in system.data (Atoms section, per atom).\n"
+            "# AutoPoly makes every chain and molecule sum exactly to its formal\n"
+            "# charge; " + reason + "\n"
+            "# This file is kept (without commands) so that input scripts that\n"
+            "# include it keep working.\n"
+        )
+
+    @staticmethod
+    def _data_atom_charges(data_path: Path):
+        """(atom type, charge) per atom of an atom_style full data file."""
+        section = None
+        for raw in data_path.read_text().splitlines():
+            line = raw.split("#", 1)[0].strip()
+            if not line:
+                continue
+            words = line.split()
+            if words[0].isalpha():
+                section = words[0]
+                continue
+            if section == "Atoms" and len(words) >= 7:
+                yield int(words[2]), float(words[3])

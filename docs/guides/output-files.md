@@ -8,7 +8,7 @@ my_polymer/polyethylene/
 ├── system.data            # LAMMPS data file (topology & coordinates)
 ├── system.in.init         # Units, atom/bond/angle styles
 ├── system.in.settings     # Force field parameters
-└── system.in.charges      # Atomic charges
+└── system.in.charges      # per-type charge lines (informational; charges are in system.data)
 ```
 
 ## The files
@@ -18,7 +18,7 @@ my_polymer/polyethylene/
 | `system.data` | The LAMMPS data file: box dimensions, masses, atoms, bonds, angles, dihedrals — full topology and coordinates |
 | `system.in.init` | Simulation header: `units`, `atom_style`, `bond_style`, `angle_style`, `dihedral_style`, `pair_style`, boundary conditions |
 | `system.in.settings` | Force field parameters: `pair_coeff`, `bond_coeff`, `angle_coeff`, `dihedral_coeff` entries for every type in the system |
-| `system.in.charges` | Atomic partial charges (Gasteiger charges for GAFF/GAFF2 — replace with AM1-BCC/RESP for production) |
+| `system.in.charges` | OPLS-AA/L-OPLS: moltemplate's per-type `set type ... charge` lines, kept only when they agree with `system.data` (otherwise a note); COMPASS: a note. The partial charges themselves are in the Atoms section of `system.data` — see [Partial charges](force-fields.md#partial-charges). Not written for GAFF/GAFF2/DREIDING/OpenFF |
 | `moltemplate/` | Everything moltemplate produced: the monomer `.lt` templates, the assembled `system.lt`, and moltemplate's raw output |
 
 ## Running with LAMMPS

@@ -70,7 +70,7 @@ my_polymer/polyethylene/
 ├── system.data            # LAMMPS data file (topology & coordinates)
 ├── system.in.init         # Units, atom/bond/angle styles
 ├── system.in.settings     # Force field parameters
-└── system.in.charges      # Atomic charges
+└── system.in.charges      # per-type charge lines (informational; charges are in system.data)
 ```
 
 Run it with LAMMPS by including the pieces from your own input script:

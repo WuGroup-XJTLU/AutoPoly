@@ -58,7 +58,7 @@ generate(
 2. **Atom typing & parameters** — the force field manager assigns atom types from SMARTS patterns and collects bond/angle/dihedral/LJ parameters for the six supported force fields.
 3. **Chain placement** — chains are grown monomer-by-monomer with the Monte Carlo self-avoiding-walk algorithm (or placed on a deterministic grid) inside a sized simulation box.
 4. **Moltemplate** — the assembled `system.lt` is compiled into a LAMMPS data file.
-5. **Output organization** — `system.data`, `system.in.init`, `system.in.settings`, and `system.in.charges` are written to `<System out>/<name>/`.
+5. **Output organization** — `system.data` (with the partial charges), `system.in.init` and `system.in.settings` (plus `system.in.charges` for OPLS-AA/L-OPLS/COMPASS) are written to `<System out>/<name>/`.
 
 !!! tip "Need more than one force field?"
     `generate` is the one-shot path. For stage-level control — e.g. building

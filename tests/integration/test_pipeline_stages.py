@@ -14,12 +14,13 @@ test_copolymer_end_to_end.py:
 """
 
 import hashlib
+import json
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from AutoPoly import System, Polymer, Molecule
+from AutoPoly import System, Polymer, Molecule, generate
 from AutoPoly.pipeline.geometry import GeometryBuilder, GeometryConfig
 from AutoPoly.pipeline.packer import BoxPacker
 from AutoPoly.pipeline.typing import UnitTyper
@@ -82,6 +83,43 @@ class TestPipelineStages:
         assert counts["bonds"] == 2 * (17 + 2)
         for lo, hi in bounds.values():
             assert lo == pytest.approx(-hi)
+
+    def test_generate_master_seed_controls_all_stages(self, tmp_path):
+        """One master seed drives conformer, geometry, and packing streams."""
+
+        def run(label, master):
+            system = System(out=str(tmp_path / label / "out"))
+            poly = Polymer(chain_num=1, sequence=PE_SEQUENCE,
+                           tacticity="syndiotactic")
+            result = generate(
+                system, "proj", [poly], force_field="oplsaa",
+                rng_seed=master, box_dims=(60.0, 60.0, 60.0),
+                run_moltemplate=False,
+            )
+            geometry_path = (
+                tmp_path / label / "out" / "proj" / "geometry"
+                / "geometry.json"
+            )
+            data = json.loads(geometry_path.read_text())
+            return data, [r.lt_command for r in result.records]
+
+        data_a, pack_a = run("a", 11)
+        data_b, pack_b = run("b", 11)
+        data_c, pack_c = run("c", 12)
+
+        # Same master -> identical geometry artifact and placement commands
+        assert data_a == data_b
+        assert pack_a == pack_b
+
+        # Different master -> different conformer seed, geometry, placement
+        assert data_a["mc_config"]["conformer_seed"] != (
+            data_c["mc_config"]["conformer_seed"]
+        )
+        assert data_a["chains"][0]["placements"] != (
+            data_c["chains"][0]["placements"]
+        )
+        assert data_a["variants"] != data_c["variants"]
+        assert pack_a != pack_c
 
     def test_aba_triblock_stage_level(self, tmp_path):
         """ABA triblock through the stage API: phenyls survive (Bug B guard)."""
