@@ -29,7 +29,7 @@ pip install -e .
 
 ```python
 import AutoPoly
-print(AutoPoly.__version__)   # 2.0.0
+print(AutoPoly.__version__)   # 2.1.0
 
 from AutoPoly import System, Polymer, generate
 print("All components available")

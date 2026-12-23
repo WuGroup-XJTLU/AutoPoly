@@ -38,7 +38,7 @@ Created on Fri Dec 21 12:19:08 2018
 
 __author__ = "Zhenghao Wu"
 __license__ = "BSD License"
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 __description__ = "Automated Polymer Generation and Simulation Package"
 
 # Explicit exports
