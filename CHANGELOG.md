@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Regrown chains had nearly linear junctions at one-bond connection
+  atoms** (output change for `nanocomposite_mc` chains that are regrown in
+  the box, and for chains grafted to nanoparticles) — in-box regrowth
+  estimated each junction direction itself, and for a connection atom
+  with a single bond in its monomer (the ether O of PEO, PET, PC or PSU,
+  the S of PPS) it took the clearest direction, which made C-O-C
+  ~178 deg at every junction. Regrowth now uses the open valence that
+  stage 1 records from the relaxed capped fragment (`open_valence` in
+  `geometry.json`, carried into the chain templates): 100-120 deg. The
+  estimate remains for geometry written without that record.
+
 ## [2.1.0] - 2026-12-23
 
 AutoPoly 2.1 adds polymer nanocomposites, crystalline silica substrates and

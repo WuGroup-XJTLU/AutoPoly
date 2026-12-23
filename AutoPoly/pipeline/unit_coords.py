@@ -153,6 +153,10 @@ def chain_template_data(unit_id: str, chain: Dict[str, Any],
             "bonds": [list(b) for b in v["bonds"]],
             "left": conn.get("left"),
             "right": conn.get("right"),
+            # directions of the cut junction bonds from the relaxed capped
+            # fragment (stage 1); None in geometry written before they
+            # were recorded
+            "open_valence": v.get("open_valence"),
         }
         R = placement_matrix(p.get("rotation"))
         t = np.zeros(3) if p.get("translation") is None else \

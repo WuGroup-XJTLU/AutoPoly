@@ -10,8 +10,10 @@ When rigid placement fails, the chain is regrown monomer by monomer
 - each monomer is attached with chemically sensible junction geometry:
   the open valence of the previous monomer's right connection atom and of
   this monomer's left connection atom (the direction of the bond removed
-  at the "[*]" connection, estimated as minus the sum of the existing
-  bond unit vectors -- the vacant tetrahedral position for sp3 atoms) are
+  at the "[*]" connection, as recorded by stage 1 from the relaxed capped
+  fragment; for geometry without that record, estimated as minus the sum
+  of the existing bond unit vectors -- the vacant tetrahedral position
+  for sp3 atoms) are
   aligned anti-parallel along the junction bond (stored junction length);
   the torsion about the junction bond is sampled uniformly and the new
   monomer may tilt by up to ``max_tilt`` degrees from the ideal alignment
@@ -282,10 +284,19 @@ class ObstacleAwareGrower:
         key = (name, side)
         if key not in self._valence:
             info = tpl.info(k)
-            junction = tpl.junctions[k - 1] if side == "left" else \
-                tpl.junctions[min(k, len(tpl.junctions) - 1)]
-            self._valence[key] = open_valence(info, info[side], tpl.local(k),
-                                              bond_length=junction)
+            stored = (info.get("open_valence") or {}).get(side)
+            if stored is not None:
+                # stage-1 record (relaxed capped fragment, same frame as
+                # the template coordinates): the heuristic below makes the
+                # junction at a one-bond connection atom (ether O,
+                # thioether S) nearly linear
+                v = np.asarray(stored, dtype=float)
+                self._valence[key] = v / np.linalg.norm(v)
+            else:
+                junction = tpl.junctions[k - 1] if side == "left" else \
+                    tpl.junctions[min(k, len(tpl.junctions) - 1)]
+                self._valence[key] = open_valence(
+                    info, info[side], tpl.local(k), bond_length=junction)
         return self._valence[key]
 
     def _clash_self(self, cand: np.ndarray, placed: List[np.ndarray],
