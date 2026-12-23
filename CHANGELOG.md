@@ -7,7 +7,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-23
+
+AutoPoly 2.1 adds polymer nanocomposites, crystalline silica substrates and
+films on substrates, the Reactor (`fix bond/react` preparation), bead-spring
+architectures and mixtures, and charge-method and typing options, and it
+fixes force-field typing, parameters, charges and chain geometry across
+every atomistic force field. No public API was removed or renamed: 2.0
+scripts run unchanged, and version-1 `geometry.json`/`units.json` files are
+still read.
+
+### Changes to results
+
+Systems built with 2.1 are **not numerically comparable** to systems built
+with 2.0.0, even from the same inputs and `rng_seed`. Rebuild systems
+rather than mixing versions within one study. The entries below give the
+details.
+
+- **Charges:** every chain and molecule is now exactly neutral (or at its
+  formal charge), to 1e-4 e. DREIDING charges are Gasteiger by default
+  (they were all zero). COMPASS bond-increment charges are written to
+  `system.data` (COMPASS systems ran uncharged).
+- **Atom types:**
+  - The OPLS-AA, L-OPLS, COMPASS and DREIDING typing tables are
+    regenerated; DREIDING now uses explicit-H types.
+  - GAFF/GAFF2 types follow antechamber.
+  - Types that depend on the neighbouring monomer (PET, PC, PU,
+    polyacetylene, ...) are assigned per chain position.
+- **Parameters and bonded terms:**
+  - GAFF2 parameters are 2.2.30 (were 2.11). `force_field="gaff"` gets
+    GAFF parameters (it got GAFF2 ones).
+  - GAFF/GAFF2 builds keep the angles and dihedrals between monomers.
+  - GAFF/GAFF2 terms without parameters of their own get parmchk2-style
+    parameters of corresponding types.
+  - OPLS-AA/L-OPLS keep torsions with partial wildcards.
+  - The CLAYFF sigma and the DREIDING Cl mass are corrected.
+- **Coordinates:** monomers are joined across chemically oriented junction
+  bonds from MMFF94-relaxed fragments. Every linear chain's coordinates
+  change, MC and deterministic alike, and so do the `run 0` energies.
+  A fixed `rng_seed` now reproduces a structure exactly, but not the
+  2.0.0 one.
+- **Now refused instead of built wrongly:**
+  - Atoms with no force-field type raise `AtomTypingError`.
+  - Chemistry outside the published COMPASS parameters is refused.
+  - Chemistry with no OPLS-AA type is refused.
+  - Inorganic filler units with a strategy other than `nanocomposite_mc`
+    raise.
+  - A `Nanoparticle` passed together with `substrate=` or an incompatible
+    `strategy=` raises.
+
 ### Added
+
 
 - **Polymer nanocomposites** (`AutoPoly.nanoparticles`, `AutoPoly.materials`)
   — a `Nanoparticle` passed to `generate()` next to `Polymer`/`Molecule`
@@ -131,6 +181,127 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (types and charges of 250 molecules, compared with foyer 1.3.0, in
   `tests/data/opls_reference_types.json`),
   `tools/generate_dreiding_fdefn.py`, `tools/generate_compass_fdefn.py`.
+
+- **Built-in crystalline silica substrates** — `SubstrateSpec` gains a
+  third source, `builder=`: a hydroxylated crystalline SiO2 slab is
+  generated at pack time (`AutoPoly.surfaces`, following the mBuild
+  carve-and-functionalize recipe adapted to crystalline bulk), written
+  as a self-contained moltemplate `.lt` class and instantiated once like
+  an external slab. Two surfaces are available:
+  `builder="alpha_quartz"` — alpha-quartz(0001), geminal Q2 silanols
+  (~9.6/nm^2 intrinsic); and `builder="beta_cristobalite"` —
+  beta-cristobalite(111), isolated Q3 silanols (~4.5/nm^2, matching the
+  Zhuravlev density of amorphous silica). The cleavage plane is chosen
+  automatically (fewest broken bonds, full Si coordination); both faces
+  are hydroxylated; the lateral box snaps to integer surface cells. The
+  slab is self-typed with LJ + charges only (rigid-slab model), with
+  built-in INTERFACE FF v1.5 (Emami et al. 2014) and CLAYFF (Cygan et
+  al. 2004) tables selected via `slab_ff=`, plus per-role overrides
+  (`slab_types`/`slab_charges`/`slab_lj`) and a full `"custom"` mode.
+  See the substrates guide, `examples/example_film_on_quartz.py` and
+  `examples/example_film_on_cristobalite.py`.
+
+- **Bead-spring architectures (graph core)** — bead-spring chains are now
+  built on an explicit graph representation (`BeadArchitecture`: nodes =
+  beads, edges = bonds) instead of an implicit linear path, so arbitrary
+  topologies are supported uniformly:
+  - New module `AutoPoly.models.architectures` with factories `linear`,
+    `ring`, `star` (incl. miktoarm/asymmetric arms), `comb`, `graft`
+    (explicit graft points / side groups), `tadpole` (ring + tail),
+    `dendrimer`, and `custom` (explicit bead + bond lists).
+  - `MonomerTemplate` + `BeadArchitecture.from_monomers(...)` for
+    explicitly defined multi-bead monomers (backbone bead, side-group
+    bead) with named connection points (`head`/`tail`/`side`).
+  - Copolymer sequence generators: `block_sequence`,
+    `alternating_sequence`, `random_sequence` (seeded, weighted),
+    `gradient_sequence`; usable in any sequence slot.
+  - `BeadSpringPolymer(..., architecture=...)` accepts any architecture;
+    legacy `sequence=`/`topology=` remain fully backward compatible.
+  - Branch-aware angles: triplets centered on branch points are included
+    by default with their own canonical triplet types (configurable via
+    `AngleType`); disable with `include_branch_angles=False`.
+  - Graph-based SAW generation (`saw_grow_graph`, `saw_generate_graphs`):
+    DFS spanning-tree growth with cycle-closing constraints.
+  - Branched MC equilibration: tree-pivot moves across bridge edges
+    (`mc_tree_pivot_move`) and segment crankshaft
+    (`mc_segment_crankshaft_move`); reptation is linear-only.
+- **Bead-spring mixtures** — new `BeadSpringSystem` packs multiple
+  species (`(architecture, n_chains)` pairs — e.g. rings + linear +
+  combs) into one box and one LAMMPS data file with a shared bead-type
+  table.
+- **Moltemplate is now the default backend for bead-spring models** —
+  new unified `generate()` entry point on `BeadSpringPolymer` and
+  `BeadSpringSystem` dispatches to the moltemplate backend by default
+  (constructor `backend="moltemplate"`; override per call with
+  `generate(backend="direct")` for the lightweight direct writer, e.g.
+  very large melts). `generate_moltemplate()` and `generate_data_file()`
+  remain available for explicit control.
+- **SAW whole-system retries** — `SAWConfig.system_retries` (default 3)
+  retries the whole multi-chain SAW generation when a single crowded
+  chain fails, instead of immediately falling back to geometric
+  placement.
+- **Example: bead-spring with side groups** —
+  `examples/example_bead_spring_side_groups.py` demonstrates a comb with
+  single-bead side groups + branch angles, a graft copolymer with
+  oligomeric side chains, a comb built from an explicit
+  `MonomerTemplate`, and the moltemplate backend.
+- **Moltemplate backend for bead-spring models** — `generate_moltemplate()`
+  on both `BeadSpringPolymer` and `BeadSpringSystem` emits
+  `bead_spring.lt` (CG force field), `bead_<Type>.lt` monomer objects,
+  `chains.lt` (one object per chain at generated coordinates, explicit
+  bond list, typed angle list), and `system.lt`, then optionally runs the
+  bundled moltemplate to produce `system.data` + `system.in.init/settings`.
+- **Reactor** (`AutoPoly.reactor`) — AutoREACTER-style reactive-MD
+  preparation for LAMMPS `fix bond/react`:
+  - `Reactor(project_dir, monomers=...)` scans the packed monomers for
+    reactive functional groups, enumerates step-growth polymerization
+    reactions from a built-in reaction-SMARTS library
+    (polyesterification, polyamidation, polyurethane formation,
+    polyanhydride/polythioester condensation), and builds the full
+    `fix bond/react` input set via `reactor.build()`.
+  - Writes per-reaction pre/post molecule templates and the superimpose
+    map file (including a `_with_delete_ids.map` variant for
+    condensation byproducts such as water), typed with the system's force
+    field. Numeric types reuse the ids already present in `system.data`
+    (by-example matching); genuinely new interactions (cross-monomer bonds,
+    rehybridized atoms, byproducts) get fresh ids with coefficients taken
+    from the force-field tables into `reactor/system.in.settings.reactor`.
+  - Writes a ready-to-run `in.bond_react` reaction-stage script that
+    includes `system.in.init/.settings/.charges`, reads `system.data` with
+    the extra per-atom topology slots, and thermostats the non-reacting
+    group (`statted_grp_REACT`).
+  - Stage-level helpers are public: `detect_monomer_roles`,
+    `detect_reactions`, `prepare_reactions`, plus `ForceFieldTables` /
+    `SystemData` parsers and the `TemplateBuilder`. Custom functional-group
+    and reaction libraries are supported.
+  - Exported at the top level as `Reactor` / `ReactorResult`; see
+    `examples/example_reactor_polyester.py` and `docs/guides/reactor.md`.
+- **Physical substrates** — build a polymer/molecule film on top of a
+  substrate slab via `generate(..., substrate=SubstrateSpec(...))`:
+  - `SubstrateSpec(model=...)` packs a `Molecule`/`Polymer` into a slab of
+    given `thickness` at the bottom of the box (`packing="grid"` for an
+    ordered slab, `"mc"` for amorphous), with a `gap` to the film region.
+    The substrate is typed in-pipeline alongside the film models;
+    `UnitSpec.role` ("film"/"substrate") records the partition.
+  - `SubstrateSpec(lt_file=..., class_name=...)` instantiates a pre-built
+    external surface (e.g. an Au(111) or SiO2 slab) once, centered
+    laterally at the slab mid-plane.
+  - `count="auto"` derives a `Molecule` substrate's instance count from
+    slab volume × `density` (requires explicit lateral `box_dims`).
+- **New packing strategy `on_substrate`** (auto-selected when `substrate`
+  is passed): z-layered assembly — slab at the bottom, film MC-placed
+  above `slab_top + gap`, shared collision detector so film and slab
+  never interpenetrate. Box sides are set per axis with
+  `box_dims=(lx, ly, lz)` (any element `None` = auto;
+  `lz = thickness + gap + film thickness at monomer_density + vacuum`).
+- **Subtract (carve regions)** — whole-instance removal after placement,
+  no covalent bonds cut: `CutAbove`, `CutBelow`, `Cylinder`, `BoxRegion`
+  from `AutoPoly.packing`, passed as `generate(..., subtract=[...])`.
+  Each region has `apply_to` ("film"/"substrate"/"all") and an optional
+  `conservative=True` sphere-inflated boundary. Supported by the
+  `mc_random` and `on_substrate` strategies (e.g. carve a `Cylinder`
+  through a bulk melt to build a nanopore); removals are logged.
+- `BoxSpec.box_dims` for rectangular (non-cubic) boxes.
 
 ### Changed
 
@@ -447,127 +618,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`mc_random` ignored `box_dims`** — explicit per-axis boxes are now
   honored (per-axis auto-size for unspecified axes), as documented on
   `BoxSpec`.
-
-- **Built-in crystalline silica substrates** — `SubstrateSpec` gains a
-  third source, `builder=`: a hydroxylated crystalline SiO2 slab is
-  generated at pack time (`AutoPoly.surfaces`, following the mBuild
-  carve-and-functionalize recipe adapted to crystalline bulk), written
-  as a self-contained moltemplate `.lt` class and instantiated once like
-  an external slab. Two surfaces are available:
-  `builder="alpha_quartz"` — alpha-quartz(0001), geminal Q2 silanols
-  (~9.6/nm^2 intrinsic); and `builder="beta_cristobalite"` —
-  beta-cristobalite(111), isolated Q3 silanols (~4.5/nm^2, matching the
-  Zhuravlev density of amorphous silica). The cleavage plane is chosen
-  automatically (fewest broken bonds, full Si coordination); both faces
-  are hydroxylated; the lateral box snaps to integer surface cells. The
-  slab is self-typed with LJ + charges only (rigid-slab model), with
-  built-in INTERFACE FF v1.5 (Emami et al. 2014) and CLAYFF (Cygan et
-  al. 2004) tables selected via `slab_ff=`, plus per-role overrides
-  (`slab_types`/`slab_charges`/`slab_lj`) and a full `"custom"` mode.
-  See the substrates guide, `examples/example_film_on_quartz.py` and
-  `examples/example_film_on_cristobalite.py`.
-
-- **Bead-spring architectures (graph core)** — bead-spring chains are now
-  built on an explicit graph representation (`BeadArchitecture`: nodes =
-  beads, edges = bonds) instead of an implicit linear path, so arbitrary
-  topologies are supported uniformly:
-  - New module `AutoPoly.models.architectures` with factories `linear`,
-    `ring`, `star` (incl. miktoarm/asymmetric arms), `comb`, `graft`
-    (explicit graft points / side groups), `tadpole` (ring + tail),
-    `dendrimer`, and `custom` (explicit bead + bond lists).
-  - `MonomerTemplate` + `BeadArchitecture.from_monomers(...)` for
-    explicitly defined multi-bead monomers (backbone bead, side-group
-    bead) with named connection points (`head`/`tail`/`side`).
-  - Copolymer sequence generators: `block_sequence`,
-    `alternating_sequence`, `random_sequence` (seeded, weighted),
-    `gradient_sequence`; usable in any sequence slot.
-  - `BeadSpringPolymer(..., architecture=...)` accepts any architecture;
-    legacy `sequence=`/`topology=` remain fully backward compatible.
-  - Branch-aware angles: triplets centered on branch points are included
-    by default with their own canonical triplet types (configurable via
-    `AngleType`); disable with `include_branch_angles=False`.
-  - Graph-based SAW generation (`saw_grow_graph`, `saw_generate_graphs`):
-    DFS spanning-tree growth with cycle-closing constraints.
-  - Branched MC equilibration: tree-pivot moves across bridge edges
-    (`mc_tree_pivot_move`) and segment crankshaft
-    (`mc_segment_crankshaft_move`); reptation is linear-only.
-- **Bead-spring mixtures** — new `BeadSpringSystem` packs multiple
-  species (`(architecture, n_chains)` pairs — e.g. rings + linear +
-  combs) into one box and one LAMMPS data file with a shared bead-type
-  table.
-- **Moltemplate is now the default backend for bead-spring models** —
-  new unified `generate()` entry point on `BeadSpringPolymer` and
-  `BeadSpringSystem` dispatches to the moltemplate backend by default
-  (constructor `backend="moltemplate"`; override per call with
-  `generate(backend="direct")` for the lightweight direct writer, e.g.
-  very large melts). `generate_moltemplate()` and `generate_data_file()`
-  remain available for explicit control.
-- **SAW whole-system retries** — `SAWConfig.system_retries` (default 3)
-  retries the whole multi-chain SAW generation when a single crowded
-  chain fails, instead of immediately falling back to geometric
-  placement.
-- **Example: bead-spring with side groups** —
-  `examples/example_bead_spring_side_groups.py` demonstrates a comb with
-  single-bead side groups + branch angles, a graft copolymer with
-  oligomeric side chains, a comb built from an explicit
-  `MonomerTemplate`, and the moltemplate backend.
-- **Moltemplate backend for bead-spring models** — `generate_moltemplate()`
-  on both `BeadSpringPolymer` and `BeadSpringSystem` emits
-  `bead_spring.lt` (CG force field), `bead_<Type>.lt` monomer objects,
-  `chains.lt` (one object per chain at generated coordinates, explicit
-  bond list, typed angle list), and `system.lt`, then optionally runs the
-  bundled moltemplate to produce `system.data` + `system.in.init/settings`.
-- **Reactor** (`AutoPoly.reactor`) — AutoREACTER-style reactive-MD
-  preparation for LAMMPS `fix bond/react`:
-  - `Reactor(project_dir, monomers=...)` scans the packed monomers for
-    reactive functional groups, enumerates step-growth polymerization
-    reactions from a built-in reaction-SMARTS library
-    (polyesterification, polyamidation, polyurethane formation,
-    polyanhydride/polythioester condensation), and builds the full
-    `fix bond/react` input set via `reactor.build()`.
-  - Writes per-reaction pre/post molecule templates and the superimpose
-    map file (including a `_with_delete_ids.map` variant for
-    condensation byproducts such as water), typed with the system's force
-    field. Numeric types reuse the ids already present in `system.data`
-    (by-example matching); genuinely new interactions (cross-monomer bonds,
-    rehybridized atoms, byproducts) get fresh ids with coefficients taken
-    from the force-field tables into `reactor/system.in.settings.reactor`.
-  - Writes a ready-to-run `in.bond_react` reaction-stage script that
-    includes `system.in.init/.settings/.charges`, reads `system.data` with
-    the extra per-atom topology slots, and thermostats the non-reacting
-    group (`statted_grp_REACT`).
-  - Stage-level helpers are public: `detect_monomer_roles`,
-    `detect_reactions`, `prepare_reactions`, plus `ForceFieldTables` /
-    `SystemData` parsers and the `TemplateBuilder`. Custom functional-group
-    and reaction libraries are supported.
-  - Exported at the top level as `Reactor` / `ReactorResult`; see
-    `examples/example_reactor_polyester.py` and `docs/guides/reactor.md`.
-- **Physical substrates** — build a polymer/molecule film on top of a
-  substrate slab via `generate(..., substrate=SubstrateSpec(...))`:
-  - `SubstrateSpec(model=...)` packs a `Molecule`/`Polymer` into a slab of
-    given `thickness` at the bottom of the box (`packing="grid"` for an
-    ordered slab, `"mc"` for amorphous), with a `gap` to the film region.
-    The substrate is typed in-pipeline alongside the film models;
-    `UnitSpec.role` ("film"/"substrate") records the partition.
-  - `SubstrateSpec(lt_file=..., class_name=...)` instantiates a pre-built
-    external surface (e.g. an Au(111) or SiO2 slab) once, centered
-    laterally at the slab mid-plane.
-  - `count="auto"` derives a `Molecule` substrate's instance count from
-    slab volume × `density` (requires explicit lateral `box_dims`).
-- **New packing strategy `on_substrate`** (auto-selected when `substrate`
-  is passed): z-layered assembly — slab at the bottom, film MC-placed
-  above `slab_top + gap`, shared collision detector so film and slab
-  never interpenetrate. Box sides are set per axis with
-  `box_dims=(lx, ly, lz)` (any element `None` = auto;
-  `lz = thickness + gap + film thickness at monomer_density + vacuum`).
-- **Subtract (carve regions)** — whole-instance removal after placement,
-  no covalent bonds cut: `CutAbove`, `CutBelow`, `Cylinder`, `BoxRegion`
-  from `AutoPoly.packing`, passed as `generate(..., subtract=[...])`.
-  Each region has `apply_to` ("film"/"substrate"/"all") and an optional
-  `conservative=True` sphere-inflated boundary. Supported by the
-  `mc_random` and `on_substrate` strategies (e.g. carve a `Cylinder`
-  through a bulk melt to build a nanopore); removals are logged.
-- `BoxSpec.box_dims` for rectangular (non-cubic) boxes.
 
 ## [2.0.0] - 2026-07-30
 
