@@ -7,7 +7,9 @@ OPLS-AA and L-OPLS parameter subsets written for moltemplate
 The bonded-rule filter is checked against an independent oracle: a
 "By Type" rule of oplsaa.lt applies when each of its @atom globs matches
 the full name (``54_bCT_aCT_dCT_iCT``) of a used type, which is how
-moltemplate matches them.  Every such rule must survive the filter.
+moltemplate matches them.  Every such rule must survive the filter,
+except the ones for BOSS class C* (named C£), whose ``C**`` globs match
+any carbon although no atom type has that class.
 """
 
 import fnmatch
@@ -81,6 +83,7 @@ def test_subset_keeps_every_applicable_rule(tmp_path, oplsaa_text, reference, na
     expected = {
         key for key, globs in _rules(oplsaa_text).items()
         if all(any(fnmatch.fnmatchcase(n, g) for n in names) for g in globs)
+        and "C£" not in key[1]
     }
     text = _subset(tmp_path, "oplsaa", types)
     kept = set(_rules(text))
@@ -94,6 +97,24 @@ def test_subset_keeps_partial_wildcard_ether_torsion(tmp_path, reference):
     text = _subset(tmp_path, "oplsaa", sorted(set(reference["thf"])))
     assert "@dihedral:HC_CT_OS_C€ " in text
     assert "dihedral_coeff @dihedral:HC_CT_OS_C€ " in text
+
+
+def test_subset_leaves_out_class_c_star_rules(tmp_path, oplsaa_text):
+    """
+    PVDF's CT-CF bond and its CF angles have no OPLS-AA parameters; the
+    C£ (BOSS class C*, tryptophan) rules used to supply them, as "C**"
+    matches any carbon class.  The terms must stay missing (moltemplate
+    then reports them) instead.
+    """
+    types = ["56", "57", "60", "962", "965", "966", "967"]
+    full = dict(_REPLACE.findall(oplsaa_text))
+    names = [full[t] for t in types]
+    star = {key for key, globs in _rules(oplsaa_text).items()
+            if "C£" in key[1]
+            and all(any(fnmatch.fnmatchcase(n, g) for n in names) for g in globs)}
+    assert ("bond", "C£_CT") in star  # what the old filter kept
+    text = _subset(tmp_path, "oplsaa", types)
+    assert "C£" not in text
 
 
 def test_oplsaa_subset_rejects_l_types(tmp_path):

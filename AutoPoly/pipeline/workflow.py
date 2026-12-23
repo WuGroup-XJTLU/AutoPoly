@@ -60,6 +60,7 @@ def generate(
     packing: Optional[object] = None,
     inorganic_force_fields: Optional[dict] = None,
     allow_unqualified: bool = False,
+    extra_parameters: Optional[list] = None,
 ) -> PlacementResult:
     """
     Generate a complete LAMMPS system in one call (three-stage pipeline).
@@ -124,6 +125,10 @@ def generate(
             field} stage-2 overrides (e.g. {"substrate": "clayff"}).
         allow_unqualified: Type nanoparticle combinations that are not in
             the qualification matrix (recorded as user-qualified).
+        extra_parameters: Optional list of moltemplate .lt files with
+            bonded parameters the force field lacks, imported after the
+            force field (see BoxPacker and "Missing bonded parameters" in
+            docs/guides/force-fields.md).
 
     Returns:
         PlacementResult from the packing stage.
@@ -199,6 +204,8 @@ def generate(
             subtract=subtract,
             box_dims=box_dims,
             **({"packing": packing} if packing is not None else {}),
+            **({"extra_parameters": extra_parameters}
+               if extra_parameters else {}),
         ).pack(units)
 
         logger.info("Successfully completed polymer generation")

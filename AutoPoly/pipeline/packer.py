@@ -28,12 +28,12 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Optional, Union
+from typing import Iterable, Optional, Union
 
 
 from ..core.system import logger
 from ..core.conf import FORCE_FIELD_REGISTRY
-from ..core.exceptions import WorkflowError
+from ..core.exceptions import ValidationError, WorkflowError
 from ..core.file_management import (
     get_rid_of_lj_cut_coul_long, mv_files, order_hbond_pair_coeffs)
 from ..forcefields.force_field import ForceFieldManager
@@ -44,7 +44,8 @@ from ..packing import (
     get_strategy,
 )
 from .units import UnitLibrary
-from .topology_check import format_missing, missing_bonded_terms
+from .topology_check import (
+    base_name, bonded_class, format_missing, missing_bonded_terms, type_names)
 from ..monomers.monomer_processing import extract_atom_types_from_lt
 
 #: Force fields typed from SMARTS tables and parameterized by rules
@@ -52,6 +53,52 @@ from ..monomers.monomer_processing import extract_atom_types_from_lt
 _TABLE_FORCE_FIELDS = ("oplsaa", "lopls", "gaff", "gaff2", "dreiding", "compass")
 
 MOLTEMPLATE_DIRNAME = "moltemplate"
+
+_SUPPLY_PARAMETERS = (
+    "Choose a force field that covers this chemistry, or supply the "
+    "missing parameters in a moltemplate file passed as extra_parameters "
+    "(see \"Missing bonded parameters\" in docs/guides/force-fields.md)"
+)
+
+# bonds_by_type.py's message for a bond no "Data Bonds By Type" rule matches
+_NO_BOND_TYPE = re.compile(
+    r"No bond types defined for the bond between\s+atoms\s+(\S+)\s+"
+    r"\(type\s+(\S+)\)\s+and\s+(\S+)\s+\(type\s+(\S+)\)")
+
+
+def moltemplate_failure_reason(stderr: str) -> str:
+    """
+    A readable reason for a failed moltemplate run, from its stderr.
+
+    moltemplate refuses a bond that no "Data Bonds By Type" rule matches
+    (angles and dihedrals without a rule are silently left out instead):
+    that case is reported with the two atom types and their bond classes.
+    Otherwise the last "Error" block of stderr is returned, or "" if there
+    is none.
+    """
+    match = _NO_BOND_TYPE.search(stderr)
+    if match:
+        atom1, type1, atom2, type2 = match.groups()
+
+        def describe(path: str) -> str:
+            name = path.rsplit("/", 1)[-1]
+            cls = bonded_class(name, "bond")
+            return (f"{base_name(name)} (bond class {cls})" if cls
+                    else name)
+
+        return (
+            f"the force field has no bond parameters between atom types "
+            f"{describe(type1)} and {describe(type2)} (first such bond: "
+            f"{atom1.split(':', 1)[-1]} - {atom2.rsplit('/', 1)[-1]}). "
+            f"{_SUPPLY_PARAMETERS}."
+        )
+    lines = stderr.splitlines()
+    start = max((i for i, line in enumerate(lines)
+                 if line.lstrip().startswith("Error")), default=None)
+    if start is None:
+        return ""
+    text = " ".join(line.strip() for line in lines[start:] if line.strip())
+    return text if len(text) <= 800 else text[:800] + " ..."
 
 
 class BoxPacker:
@@ -77,6 +124,7 @@ class BoxPacker:
         subtract: Optional[list] = None,
         box_dims: Optional[tuple] = None,
         packing: Optional[object] = None,
+        extra_parameters: Optional[Iterable[Union[str, Path]]] = None,
     ) -> None:
         """
         Args:
@@ -101,9 +149,16 @@ class BoxPacker:
                       box_size per axis where given.
             packing: Optional strategy configuration (NanocompositePacking
                       for "nanocomposite_mc").
+            extra_parameters: Optional moltemplate .lt files with bonded
+                      parameters the force field lacks. Each is imported
+                      right after the force-field file, so its rules
+                      extend (and, matching the same atom types, override)
+                      the force field's; see "Missing bonded parameters"
+                      in docs/guides/force-fields.md.
 
         Raises:
-            ValidationError: If the strategy name is not registered.
+            ValidationError: If the strategy name is not registered or an
+                             extra_parameters file does not exist.
         """
         self.system = system
         self.name = name
@@ -121,6 +176,11 @@ class BoxPacker:
         self.subtract = subtract
         self.box_dims = box_dims
         self.packing = packing
+        self.extra_parameters = [Path(f) for f in (extra_parameters or ())]
+        for path in self.extra_parameters:
+            if not path.is_file():
+                raise ValidationError(
+                    f"extra_parameters file not found: {path}")
 
         self.path_master = str(Path(__file__).parent.parent.resolve() / "extern/")
         self.path_moltemplatesrc = str(
@@ -165,7 +225,7 @@ class BoxPacker:
                 logger.info("Running moltemplate again with the added parameters")
                 self._run_moltemplate_and_validate(units.force_field)
             self._patch_in_init_styles()
-            self._warn_missing_bonded_terms(units)
+            self._check_missing_bonded_terms(units)
             logger.info("Processing output files")
             get_rid_of_lj_cut_coul_long(self.moltemplate_dir)
             order_hbond_pair_coeffs(self.moltemplate_dir)
@@ -465,7 +525,14 @@ class BoxPacker:
         output = self.moltemplate_dir / "system.lt"
 
         with open(output, "w") as f:
-            f.write(f'import "{ff_lt}"\n\n')
+            f.write(f'import "{ff_lt}"\n')
+            # user-supplied parameters: after the force field, so their
+            # "By Type" rules come later and win for the same atom types
+            for i, path in enumerate(self.extra_parameters, start=1):
+                copy = f"extra_parameters_{i}_{path.name}"
+                shutil.copyfile(path, self.moltemplate_dir / copy)
+                f.write(f'import "{copy}"\n')
+            f.write("\n")
 
             # Unit imports (polymer chain files import their own monomers)
             seen = set()
@@ -971,24 +1038,44 @@ run             10000
         )
         return True
 
-    def _warn_missing_bonded_terms(self, units: UnitLibrary) -> None:
+    def _check_missing_bonded_terms(self, units: UnitLibrary) -> None:
         """
-        Warn when moltemplate left angles/dihedrals out of system.data.
+        Refuse missing angles; warn about missing dihedrals.
 
         moltemplate only creates a term when a "By Type" rule matches its
         atom types, so a combination the force field has no parameters for
-        is silently missing.
+        is silently missing from system.data. Without an angle term
+        nothing holds the bond angle (the structure deforms), so that is
+        an error; a missing dihedral only removes a torsional barrier
+        (left as a warning, as many published force fields leave some
+        torsions at zero).
+
+        Raises:
+            WorkflowError: If an angle of the organic units has no
+                parameters (after the GAFF corresponding-type fill and the
+                user's extra_parameters).
         """
         if units.force_field not in _TABLE_FORCE_FIELDS or not units.monomer_files:
             return
         missing = self._missing_organic_terms(units)
-        if missing and any(missing.values()):
-            logger.warning(
-                f"No {units.force_field} parameters for "
-                f"{format_missing(missing)}: moltemplate left these terms "
-                "out of system.data. Check whether the force field covers "
-                "this chemistry, or add the missing parameters."
+        if not missing or not any(missing.values()):
+            return
+        text = format_missing(
+            missing, full_names=type_names(self.moltemplate_dir / "system.data"))
+        how = _SUPPLY_PARAMETERS + (
+            "; the classes in [] are the ones its rules must match."
+            if " [" in text else ".")
+        if missing["angle"]:
+            raise WorkflowError(
+                f"No {units.force_field} parameters for {text}: moltemplate "
+                f"left these terms out of system.data, and a structure "
+                f"without its angle terms is not a valid model. {how}"
             )
+        logger.warning(
+            f"No {units.force_field} parameters for {text}: moltemplate left "
+            f"these terms out of system.data (no torsional barrier for "
+            f"them). {how}"
+        )
 
     # ------------------------------------------------------------------
     # Step 4: moltemplate + validation + post-processing
@@ -1032,7 +1119,10 @@ run             10000
                     logger.error("Last output lines:")
                     for line in stdout_lines[-5:]:
                         logger.error(line)
-                raise WorkflowError("Moltemplate execution failed")
+                reason = moltemplate_failure_reason(process.stderr)
+                raise WorkflowError(
+                    "Moltemplate execution failed"
+                    + (f": {reason}" if reason else ""))
 
         except Exception as e:
             raise WorkflowError(f"Error running Moltemplate: {str(e)}") from e

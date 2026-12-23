@@ -1308,12 +1308,22 @@ class ForceFieldManager:
         type names, so the same glob semantics are used here.  (An exact
         comparison used to drop every rule with a partial wildcard, e.g. the
         HC-CT-OS-C torsion of all ethers.)
+
+        Rules converted from BOSS class "C*" (named "C£", e.g.
+        ``@bond:C£_CT``) are never kept: their globs kept the literal "*"
+        ("C**"), so they matched every carbon class, while no OPLS-AA atom
+        type has class C*.  moltemplate then gave tryptophan C* parameters
+        to combinations without parameters of their own (the CT-CF bond
+        of PVDF got 317 kcal/mol/A^2, 1.495 A) instead of leaving them
+        visibly missing.
         """
         letter = self._OPLSAA_FIELD[kind]
         globs = [
             (re.search(rf"_{letter}([^_\s]*)", part) or [None, "*"])[1]
             for part in line.split("@atom:")[1:]
         ]
+        if any("**" in g for g in globs):  # the C£ rules (only ones with **)
+            return False
         return bool(globs) and all(
             any(fnmatch.fnmatchcase(c, g) for c in classes) for g in globs
         )

@@ -7,7 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`extra_parameters`** (`generate()` and `BoxPacker`): moltemplate .lt
+  files with bonded parameters the force field lacks, imported right after
+  the force-field file (their rules also override the force field's for
+  the same atom types). See "Missing bonded parameters" in
+  `docs/guides/force-fields.md`.
+
+### Changed
+
+- **Angles without force-field parameters are an error** (OPLS-AA, L-OPLS,
+  GAFF, GAFF2, DREIDING, COMPASS): moltemplate leaves such an angle out of
+  `system.data`, and AutoPoly only warned, so the structure lost its
+  bending term. It now stops with a `WorkflowError` listing the missing
+  type combinations with the classes the rules must match (e.g.
+  `54-57-712 [CT-CT-CY] x1`); supply them with `extra_parameters` or use
+  another force field. Missing dihedrals remain a warning. GAFF/GAFF2 fill
+  missing terms from corresponding types first, as before. Under OPLS-AA
+  and L-OPLS this refuses, among others, polycarbonate (O-C-O), PPS and
+  aryl sulfones (C-S-C), polyacetylene, thiophenes, oxazole, monomeric
+  alpha,beta-unsaturated carbonyls (methyl acrylate, crotonaldehyde) and
+  PVDF, which 2.1.0 built without those angles.
+- **A bond without force-field parameters is reported clearly**: the
+  moltemplate failure now names the two atom types and their bond classes
+  (e.g. `56 (bond class CT) and 962 (bond class CF)`) instead of
+  "Moltemplate execution failed"; other moltemplate errors are passed on
+  with their message.
+
 ### Fixed
+
+- **OPLS-AA/L-OPLS used tryptophan parameters for terms they have no
+  parameters for** (output change for systems with such terms) —
+  moltemplate's `oplsaa.lt` names the rules of BOSS class C* `C£` but kept
+  `C**` as their glob, which matches every carbon class although no atom
+  type has class C*. These 38 rules were copied into the parameter subset
+  whenever a carbon matched, and won where no later rule matched: PVDF's
+  CH2-CF2 bond got the tryptophan C*-CT bond (317 kcal/mol/A^2, 1.495 A)
+  and its CF-CT-H angles C*-CT-HC ones; the CT-CT-CY angles of
+  poly(vinylcyclopropane) and some torsions of PAN (at the nitrile), NMP
+  and methylcyclopropane/-butane also took C* parameters. They are now
+  left out: such
+  terms are reported as missing (see Changed) instead of silently taking
+  unrelated parameters.
 
 - **Regrown chains had nearly linear junctions at one-bond connection
   atoms** (output change for `nanocomposite_mc` chains that are regrown in

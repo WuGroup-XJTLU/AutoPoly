@@ -112,6 +112,13 @@ class TestGenerateWiring:
             box_dims=None,
         )
 
+    def test_extra_parameters_forwarded(self, mock_system, stages):
+        generate(mock_system, "peo", [MagicMock()],
+                 extra_parameters=["ct_ct_cy.lt"])
+
+        kwargs = stages["packer_cls"].call_args.kwargs
+        assert kwargs["extra_parameters"] == ["ct_ct_cy.lt"]
+
     def test_geometry_config_forwarded(self, mock_system, stages):
         config = MagicMock()
         generate(mock_system, "peo", [MagicMock()], geometry_config=config)
