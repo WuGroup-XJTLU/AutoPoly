@@ -91,6 +91,10 @@ Repeat units whose backbone path has no rotatable bond (polyacetylene) have no l
 
 Set `use_mc_chain_growth=False` in the `GeometryConfig` to place whole chains rigidly instead of growing them.
 
+### Rings
+
+A ring (`topology="ring"`) is closed rather than grown, the same way with or without `use_mc_chain_growth`. The connection atoms start on a crown, a circle with the left atoms slightly above and the right atoms slightly below its plane. Each unit's chord, from its left to its right connection atom, lies along the circle, and the junction bonds between the units have their covalent lengths. Each unit is turned about its chord to point its open valences along the junction bonds without overlaps. A circle cannot match the units' own bond angles, so the ring is then relaxed one unit at a time: a unit moves wherever that improves its junctions (bond length and open-valence direction) without overlaps. Polyethylene rings of six or more units close with junction angles of 106–116°. Bulky units (polystyrene, PMMA) and rings of fewer than six units keep some junctions strained, at 75–155°; energy minimization relaxes them. The rings are rigid in the box (they are not regrown). Until this release, units sat on a circle of radius `offset × n / 2π` with 2.5–3.5 Å junction bonds, and polystyrene, PMMA and nylon rings overlapped themselves and were refused.
+
 ## Packing the box
 
 `mc_random` places every chain and molecule at the atom level, in a box that is periodic in all three directions:

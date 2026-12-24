@@ -233,10 +233,36 @@ class TestRingGeometry:
         chain = data["chains"][0]
         assert chain["topology"] == "ring"
 
-        # Ring: monomers on a circle of radius offset * n / (2*pi)
-        n = len(chain["placements"])
-        expected_radius = 4.0 * n / (2 * np.pi)
+        # Ring closure: every junction, the closing one included, joins
+        # the right atom of a monomer to the left atom of the next at a
+        # C-C bond length (the legacy circle left 2.5 A gaps).
+        from AutoPoly.pipeline.unit_coords import chain_coordinates
+
+        _, coords = chain_coordinates(chain["placements"], data["variants"])
+        coords = np.asarray(coords)
+        ends, offset = [], 0
         for p in chain["placements"]:
+            variant = data["variants"][p["variant"]]
+            conn = variant["connection_atoms"]
+            ends.append((offset + conn["left"], offset + conn["right"]))
+            offset += len(variant["atoms"])
+        for (_, right), (left, _) in zip(ends, ends[1:] + ends[:1]):
+            assert np.linalg.norm(coords[left] - coords[right]) == \
+                pytest.approx(1.52, abs=0.15)
+
+    def test_legacy_ring_circle_without_open_valences(self, tmp_path):
+        """Variants without open-valence data keep the legacy circle."""
+        system = System(out=str(tmp_path / "out"))
+        poly = Polymer(chain_num=1, sequence=PE_SEQUENCE, topology="ring")
+        builder = GeometryBuilder(system, "ring", _det_config(offset=4.0))
+        data = json.loads(builder.build([poly]).json_path.read_text())
+        names = [p["variant"] for p in data["chains"][0]["placements"]]
+        variants = {name: {k: v for k, v in data["variants"][name].items()
+                           if k != "open_valence"} for name in set(names)}
+
+        placements = builder._ring_placements(names, variants)
+        expected_radius = 4.0 * len(names) / (2 * np.pi)
+        for p in placements:
             x, y, z = p["translation"]
             assert np.hypot(x, y) == pytest.approx(expected_radius, abs=1e-6)
             assert z == 0.0

@@ -69,10 +69,11 @@ assert valid("[*]CC[*]")
 
 ### Ring polymer failures
 
-Ring polymers must use **only middle variants** (2 wildcards everywhere) and `topology="ring"`:
+Ring polymers take a linear-style sequence (one wildcard on the first and last units) and `topology="ring"`; every position is built from the middle variant:
 
 ```python
-poly = Polymer(chain_num=10, sequence=["[*]CC[*]"] * 50, topology="ring")
+poly = Polymer(chain_num=10, sequence=["CC[*]"] + ["[*]CC[*]"] * 48 + ["[*]CC"],
+               topology="ring")
 ```
 
 ## Force Field Errors

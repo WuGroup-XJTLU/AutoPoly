@@ -273,6 +273,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stage 1 records from the relaxed capped fragment (`open_valence` in
   `geometry.json`, carried into the chain templates): 100-120 deg. The
   estimate remains for geometry written without that record.
+- **Ring polymers were not closed: junction bonds 2.5-3.5 A, and most
+  rings overlapped themselves** (output change for every `topology="ring"`
+  chain) — stage 1 put the monomers on a circle of radius
+  `offset * n / (2 pi)`, ignoring their connection atoms. Junction bonds
+  came out 2.5-3.5 A long, with C-C-C angles of 171 deg in polyethylene
+  and 37-86 deg in nylon-6. Polystyrene, PMMA, nylon-6, PET, PC and
+  polyurethane rings of 3-20 units had atoms 0.14-0.75 A apart, and
+  stage 3 refused them ("placed chain(s) still self-overlap"). A 12-unit
+  polyethylene ring started LAMMPS at 16,000 kcal/mol per three chains.
+  Whether the 3-unit polyethylene ring of `test_ring_polymer_end_to_end`
+  passed depended on its random tacticity pattern (global `random`), so
+  the test passed in the full suite and failed alone. Rings are now
+  closed (`mc.chain_growth.ring_transforms`). The connection atoms start
+  on a crown polygon whose edges are the monomer chords and the
+  junction bonds at their covalent lengths. Each monomer is spun to point
+  its open valences along the junction bonds without overlaps, and the
+  ring is then relaxed monomer by monomer. All those rings now pass
+  stage 3 and run in LAMMPS. Junction bonds are within 0.15 A of their
+  covalent length, and polyethylene junction angles are 106-116 deg. The same polyethylene
+  system starts at 430 kcal/mol. Rings are rigid in the box, so large
+  rings need a dilute start: 12-unit nylon-6, PET and polyurethane rings
+  pack at `initial_density=0.1`. Variants without open-valence data keep
+  the circle.
+- **The ring examples in the docs did not validate**: "Complement SMILES"
+  and "Troubleshooting" showed `sequence=["[*]CC[*]"] * 50`, which
+  `Polymer` rejects (the first and last units need one wildcard). A ring
+  is written like a linear chain, and every position is built from the
+  middle unit; the examples now say so.
 
 ## [2.1.0] - 2026-12-23
 

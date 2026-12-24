@@ -157,15 +157,15 @@ polymer = Polymer(chain_num=10, sequence=sequence_linear, topology="linear")
 
 ### Ring polymers
 
-Use **only the middle variant** — every position has two connections:
+Write the sequence as for a linear chain, with first and last units; every position of the ring is built from the middle variant:
 
 ```python
-sequence_ring = ["[*]CC[*]"] * 50    # all middle; no first or last
+sequence_ring = ["CC[*]"] + ["[*]CC[*]"] * 48 + ["[*]CC"]
 
 polymer = Polymer(chain_num=10, sequence=sequence_ring, topology="ring")
 ```
 
-**Why?** Ring polymers have no end groups — every monomer connects to two neighbors. Using a first or last variant in a ring will fail.
+**Why?** Ring polymers have no end groups: every monomer connects to two neighbors, so the end units only satisfy the sequence check (one wildcard first and last) and are built as middle units. A sequence of middle units only (`["[*]CC[*]"] * 50`) fails that check.
 
 ## Common Monomers Reference
 

@@ -858,6 +858,381 @@ def grow_chain_deterministic(
     return transforms
 
 
+#: Crown heights tried by ring closure, as fractions of the largest one
+#: (half the shortest edge of the ring polygon).
+RING_CROWN_FRACTIONS = (0.0, 0.15, 0.3, 0.45, 0.6, 0.75)
+
+#: Spins of a monomer about its chord tried on the crown.
+RING_SPIN_STEPS = 72
+
+#: Ring energy: weights of the overlap penalty (per A^2 of overlap) and of
+#: the junction bond-length error (per A^2), against the misalignment of
+#: the open valences with the junction bonds (1 - cos, per valence).
+RING_OVERLAP_WEIGHT = 10.0
+RING_BOND_WEIGHT = 10.0
+
+#: Ring relaxation: sweeps over the monomers at most, the energy gain of a
+#: sweep below which it stops, and the spin step (deg) of its trial moves.
+RING_RELAX_SWEEPS = 300
+RING_RELAX_TOL = 1e-4
+RING_SPIN_STEP = 10.0
+
+
+def _crown_vertices(edges: np.ndarray, height: float) -> Optional[np.ndarray]:
+    """
+    Vertices of a closed polygon with the given edge lengths on a crown:
+    a circle about the z axis, even vertices at z = +height, odd ones at
+    z = -height.  None if the edges cannot close (one edge longer than the
+    rest together) or the height is too large.
+    """
+    proj = edges ** 2 - 4.0 * height ** 2
+    if proj.min() <= 1e-6:
+        return None
+    proj = np.sqrt(proj)
+
+    def turn(radius: float) -> float:
+        return float(2.0 * np.arcsin(np.minimum(1.0, proj / (2.0 * radius))).sum())
+
+    lo = float(proj.max()) / 2.0
+    if turn(lo) < 2.0 * np.pi:
+        return None
+    hi = 2.0 * lo
+    while turn(hi) > 2.0 * np.pi:
+        hi *= 2.0
+    for _ in range(100):
+        mid = 0.5 * (lo + hi)
+        if turn(mid) > 2.0 * np.pi:
+            lo = mid
+        else:
+            hi = mid
+    radius = 0.5 * (lo + hi)
+    steps = 2.0 * np.arcsin(np.minimum(1.0, proj / (2.0 * radius)))
+    theta = np.concatenate([[0.0], np.cumsum(steps)[:-1]])
+    z = np.where(np.arange(len(edges)) % 2 == 0, height, -height)
+    return np.column_stack([radius * np.cos(theta), radius * np.sin(theta), z])
+
+
+def _kabsch(P: np.ndarray, Q: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """Rigid (R, t) with R @ P[i] + t closest to Q[i] (least squares)."""
+    pc, qc = P.mean(axis=0), Q.mean(axis=0)
+    U, _, Vt = np.linalg.svd((P - pc).T @ (Q - qc))
+    D = np.diag([1.0, 1.0, np.sign(np.linalg.det(Vt.T @ U.T))])
+    R = Vt.T @ D @ U.T
+    return R, qc - R @ pc
+
+
+def _rotation_fraction(R: np.ndarray, fraction: float) -> np.ndarray:
+    """The rotation by ``fraction`` of the angle of R about its axis."""
+    w = np.sqrt(max(0.0, 1.0 + np.trace(R))) / 2.0
+    if w > 1e-6:
+        v = np.array([R[2, 1] - R[1, 2], R[0, 2] - R[2, 0],
+                      R[1, 0] - R[0, 1]]) / (4.0 * w)
+    else:   # half turn: the axis is the eigenvector of eigenvalue 1
+        vals, vecs = np.linalg.eigh(R + R.T)
+        v = vecs[:, int(np.argmax(vals))]
+    norm = float(np.linalg.norm(v))
+    if norm < 1e-12:
+        return np.eye(3)
+    angle = 2.0 * np.arctan2(norm, w)
+    return rotation_matrix_from_axis_angle(v / norm, fraction * angle)
+
+
+class _Ring:
+    """
+    Monomers being closed into a ring: per-monomer poses (R, t) and the
+    ring energy of :func:`ring_transforms`.  Junction k joins the right
+    atom of monomer k to the left atom of monomer k + 1 (mod n).
+    """
+
+    def __init__(self, templates: List[MonomerTemplate],
+                 contact_scale: float) -> None:
+        self.templates = templates
+        self.n = n = len(templates)
+        self.contact_scale = contact_scale
+        self.coords = [tpl.get_all_coords() for tpl in templates]
+        self.radii = [_ChainAtoms._radii(tpl) for tpl in templates]
+        self.left = [tpl.junction_site("left") for tpl in templates]
+        self.right = [tpl.junction_site("right") for tpl in templates]
+        self.bond = [junction_bond_length(
+            templates[k].atoms[self.right[k][0]].element,
+            templates[(k + 1) % n].atoms[self.left[(k + 1) % n][0]].element)
+            for k in range(n)]
+        # Atom pairs within two bonds across a junction (exempt from the
+        # overlap penalty), keyed by (monomer, monomer).
+        self.exempt: Dict[Tuple[int, int], set] = {}
+        for k in range(n):
+            nxt = (k + 1) % n
+            b, c = self.right[k][0], self.left[nxt][0]
+            pairs = {(b, c)}
+            pairs |= {(b, x) for x in templates[nxt].neighbors(c)}
+            pairs |= {(x, c) for x in templates[k].neighbors(b)}
+            self.exempt.setdefault((k, nxt), set()).update(pairs)
+            self.exempt.setdefault((nxt, k), set()).update(
+                (j, i) for i, j in pairs)
+        self.extent = np.array([float(np.linalg.norm(c - c.mean(axis=0),
+                                                     axis=1).max())
+                                for c in self.coords])
+        self.reach = 2.0 * contact_scale * max(VDW_RADII.values())
+        self.poses: List[Tuple[np.ndarray, np.ndarray]] = []
+        self.worlds: List[np.ndarray] = []
+
+    def set_poses(self, poses: List[Tuple[np.ndarray, np.ndarray]]) -> None:
+        self.poses = [(R.copy(), t.copy()) for R, t in poses]
+        self.worlds = [c @ R.T + t for c, (R, t) in zip(self.coords, poses)]
+
+    def partners(self, mids: np.ndarray,
+                 extent: np.ndarray) -> List[List[int]]:
+        """Per monomer, the others whose atoms can come within contact
+        (atoms within ``extent`` of the points ``mids``)."""
+        gap = np.linalg.norm(mids[:, None] - mids[None], axis=-1)
+        touch = gap < extent[:, None] + extent[None] + self.reach
+        np.fill_diagonal(touch, False)
+        return [np.nonzero(row)[0].tolist() for row in touch]
+
+    def context(self, k: int, partners: List[int]) -> tuple:
+        """Atoms of the ``partners`` of monomer k as placed now: coordinates
+        and contact limits with k's atoms (zero for exempt pairs); None
+        without partners."""
+        if not partners:
+            return None
+        xyz = np.vstack([self.worlds[j] for j in partners])
+        radii = np.concatenate([self.radii[j] for j in partners])
+        limit = self.contact_scale * (self.radii[k][:, None] + radii[None, :])
+        rows, cols, offset = [], [], 0
+        for j in partners:
+            for a, b in self.exempt.get((k, j), ()):
+                rows.append(a)
+                cols.append(offset + b)
+            offset += len(self.worlds[j])
+        limit[rows, cols] = 0.0
+        return xyz, limit
+
+    @staticmethod
+    def overlap(worlds: np.ndarray, ctx: Optional[tuple]) -> np.ndarray:
+        """Overlap penalty (A^2) of trial atoms (T, m, 3) with a context."""
+        if ctx is None:
+            return np.zeros(len(worlds))
+        xyz, limit = ctx
+        d2 = ((worlds ** 2).sum(axis=-1)[:, :, None] - 2.0 * worlds @ xyz.T
+              + (xyz ** 2).sum(axis=-1)[None, None])
+        short = limit - np.sqrt(np.maximum(d2, 0.0))
+        return (np.maximum(short, 0.0) ** 2).sum(axis=(1, 2))
+
+    @staticmethod
+    def _junction(b_pos, v_b, c_pos, v_c, length) -> np.ndarray:
+        """Junction energy (batched over the leading axis)."""
+        d = c_pos - b_pos
+        dist = np.linalg.norm(d, axis=-1)
+        u = d / np.maximum(dist, 1e-9)[..., None]
+        return (RING_BOND_WEIGHT * (dist - length) ** 2
+                + (1.0 - (v_b * u).sum(axis=-1)) + (1.0 + (v_c * u).sum(axis=-1)))
+
+    def energies(self, k: int, Rs: np.ndarray, worlds: np.ndarray,
+                 ctx: Optional[tuple]) -> np.ndarray:
+        """Energy of monomer k at trial poses Rs (T, 3, 3) with atoms
+        ``worlds`` (T, m, 3): its two junctions and its overlaps."""
+        prv, nxt = (k - 1) % self.n, (k + 1) % self.n
+        (b, v_b), (c, v_c) = self.right[prv], self.left[k]
+        e = self._junction(self.worlds[prv][b], self.poses[prv][0] @ v_b,
+                           worlds[:, c], Rs @ v_c, self.bond[prv])
+        (b, v_b), (c, v_c) = self.right[k], self.left[nxt]
+        e = e + self._junction(worlds[:, b], Rs @ v_b, self.worlds[nxt][c],
+                               self.poses[nxt][0] @ v_c, self.bond[k])
+        return e + RING_OVERLAP_WEIGHT * self.overlap(worlds, ctx)
+
+    def crown(self, edges: np.ndarray, height: float
+              ) -> Optional[Tuple[float, List[Tuple[np.ndarray, np.ndarray]]]]:
+        """
+        (score, poses) of the monomers on the crown of ``height``: chords
+        on the polygon, each spin pointing the open valences along the
+        junction bonds without overlaps (higher score = better).
+        """
+        verts = _crown_vertices(edges, height)
+        if verts is None:
+            return None
+        n = self.n
+        spins = 2.0 * np.pi * np.arange(RING_SPIN_STEPS) / RING_SPIN_STEPS
+        frames, align = [], []
+        for k in range(n):
+            (left, v_left), (right, v_right) = self.left[k], self.right[k]
+            xyz = self.coords[k]
+            p_left, p_right = verts[2 * k], verts[2 * k + 1]
+            axis = (p_right - p_left) / edges[2 * k]
+            base = _align_unit_vectors((xyz[right] - xyz[left]) / edges[2 * k],
+                                       axis)
+            rots = np.array([rotation_matrix_from_axis_angle(axis, s)
+                             for s in spins]) @ base
+            w_left = verts[2 * k - 1] - p_left
+            w_right = verts[(2 * k + 2) % (2 * n)] - p_right
+            align.append(rots @ v_left @ (w_left / np.linalg.norm(w_left))
+                         + rots @ v_right @ (w_right / np.linalg.norm(w_right)))
+            trans = p_left - rots @ xyz[left]
+            frames.append((rots, trans,
+                           np.einsum("sij,mj->smi", rots, xyz) + trans[:, None]))
+        choice = [int(np.argmax(a)) for a in align]
+        self.worlds = [f[2][c] for f, c in zip(frames, choice)]
+        # Atom distances from the chord midpoint do not change with spin.
+        extent = np.array([float(np.linalg.norm(
+            xyz - 0.5 * (xyz[l] + xyz[r]), axis=1).max())
+            for xyz, (l, _), (r, _) in zip(self.coords, self.left, self.right)])
+        partners = self.partners(0.5 * (verts[0::2] + verts[1::2]), extent)
+        for _ in range(3):
+            changed = False
+            for k in range(n):
+                score = align[k] - RING_OVERLAP_WEIGHT * self.overlap(
+                    frames[k][2], self.context(k, partners[k]))
+                pick = int(np.argmax(score))
+                if pick != choice[k]:
+                    choice[k], changed = pick, True
+                    self.worlds[k] = frames[k][2][pick]
+            if not changed:
+                break
+        total = sum(float(align[k][choice[k]]) for k in range(n))
+        for k in range(n):
+            # every overlapping pair is counted from both sides
+            total -= 0.5 * RING_OVERLAP_WEIGHT * float(self.overlap(
+                self.worlds[k][None], self.context(k, partners[k]))[0])
+        return total, [(f[0][c], f[1][c]) for f, c in zip(frames, choice)]
+
+    def _moved(self, k: int, x: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """Pose of monomer k turned by x[:3] / extent (rad, about its
+        centroid) and shifted by x[3:] (A)."""
+        R0, t0 = self.poses[k]
+        pivot = self.worlds[k].mean(axis=0)
+        w = x[:3] / max(self.extent[k], 1.0)
+        angle = float(np.linalg.norm(w))
+        turn = (np.eye(3) if angle < 1e-12
+                else rotation_matrix_from_axis_angle(w / angle, angle))
+        return turn @ R0, turn @ (t0 - pivot) + pivot + x[3:]
+
+    def _evaluate(self, k: int, poses: List[Tuple[np.ndarray, np.ndarray]],
+                  ctx: Optional[tuple]) -> Tuple[np.ndarray, np.ndarray,
+                                                 np.ndarray]:
+        Rs = np.array([R for R, _ in poses])
+        ts = np.array([t for _, t in poses])
+        worlds = np.einsum("tij,mj->tmi", Rs, self.coords[k]) + ts[:, None]
+        return self.energies(k, Rs, worlds, ctx), Rs, worlds
+
+    def relax(self, sweeps: Optional[int] = None) -> None:
+        """
+        Lower the ring energy monomer by monomer: each monomer tries the
+        pose that puts its connection atoms and open valences where its
+        neighbours' junctions want them (least squares), a quarter and half
+        of the way there, spins of RING_SPIN_STEP about its chord and
+        steepest-descent steps, and keeps the best if it lowers its energy.
+        """
+        n = self.n
+        step = np.radians(RING_SPIN_STEP)
+        h = 1e-4
+        for _ in range(RING_RELAX_SWEEPS if sweeps is None else sweeps):
+            partners = self.partners(
+                np.array([w.mean(axis=0) for w in self.worlds]), self.extent)
+            gain = 0.0
+            for k in range(n):
+                ctx = self.context(k, partners[k])
+                prv, nxt = (k - 1) % n, (k + 1) % n
+                (left, v_left), (right, v_right) = self.left[k], self.right[k]
+                b, v_b = self.right[prv]
+                c, v_c = self.left[nxt]
+                xyz = self.coords[k]
+                R0, t0 = self.poses[k]
+                # current energy and finite-difference gradient
+                probes = [(R0, t0)] + [self._moved(k, h * e) for e in np.eye(6)]
+                e_probe = self._evaluate(k, probes, ctx)[0]
+                e0, grad = float(e_probe[0]), (e_probe[1:] - e_probe[0]) / h
+                trials = []
+                norm = float(np.linalg.norm(grad))
+                if norm > 1e-9:
+                    trials += [self._moved(k, -a * grad / norm)
+                               for a in (0.2, 0.05, 0.0125)]
+                b_pos = self.worlds[prv][b]
+                c_pos = self.worlds[nxt][c]
+                P = np.array([xyz[left], xyz[left] + self.bond[prv] * v_left,
+                              xyz[right], xyz[right] + self.bond[k] * v_right])
+                Q = np.array([b_pos + self.bond[prv] * (self.poses[prv][0] @ v_b),
+                              b_pos,
+                              c_pos + self.bond[k] * (self.poses[nxt][0] @ v_c),
+                              c_pos])
+                R1, t1 = _kabsch(P, Q)
+                pc = P.mean(axis=0)
+                c0, c1 = R0 @ pc + t0, R1 @ pc + t1
+                for f in (1.0, 0.5, 0.25):
+                    R = _rotation_fraction(R1 @ R0.T, f) @ R0
+                    trials.append((R, c0 + f * (c1 - c0) - R @ pc))
+                axis = self.worlds[k][right] - self.worlds[k][left]
+                axis = axis / np.linalg.norm(axis)
+                pivot = self.worlds[k][left]
+                for s in (step, -step):
+                    spin = rotation_matrix_from_axis_angle(axis, s)
+                    trials.append((spin @ R0, spin @ (t0 - pivot) + pivot))
+                energy, Rs, worlds = self._evaluate(k, trials, ctx)
+                pick = int(np.argmin(energy))
+                if energy[pick] < e0 - 1e-9:
+                    gain += e0 - float(energy[pick])
+                    self.poses[k] = (Rs[pick], trials[pick][1])
+                    self.worlds[k] = worlds[pick]
+            if gain < RING_RELAX_TOL:
+                break
+
+
+def ring_transforms(
+    templates: List[MonomerTemplate],
+    contact_scale: float = DEFAULT_CONTACT_SCALE,
+) -> Optional[List[Tuple[np.ndarray, np.ndarray]]]:
+    """
+    Close ``templates`` (in ring order) into a ring with chemically sensible
+    junctions, the closing one included.
+
+    Start: the connection atoms are the vertices of a polygon whose edges
+    alternate between each monomer's chord (left to right connection atom)
+    and the junction bonds at their covalent lengths.  The polygon lies on a
+    crown, a circle about the z axis with left atoms at z = +h and right
+    atoms at z = -h, whose radius closes it.  Each monomer's spin about its
+    chord points its open valences along the junction bonds as closely as
+    the polygon allows while keeping its atoms clear of the others (pairs
+    within two bonds across a junction exempt, others at least
+    ``contact_scale`` times their van der Waals contact distance apart).
+    The best crown of RING_CROWN_FRACTIONS is kept.
+
+    A polygon cannot match every monomer's own geometry (monomers whose
+    chord is one bond, as in polyethylene, keep valences 50 deg off), so
+    the ring is then relaxed: monomer by monomer, poses that lower the ring
+    energy (open-valence misalignment, junction bond-length error, overlaps)
+    are kept.  Polyethylene rings of six or more monomers close with
+    junction angles of 106-116 deg; bulky monomers and smaller rings keep
+    some junctions strained.
+
+    Returns per-monomer (R, t) with world = R @ local + t, or None when a
+    template lacks junction data or the chords cannot close (one longer
+    than all other edges together).
+    """
+    n = len(templates)
+    if n < 2:
+        return None
+    for tpl in templates:
+        if tpl.junction_site("left") is None or tpl.junction_site("right") is None:
+            return None
+    ring = _Ring(templates, contact_scale)
+    edges = []
+    for k in range(n):
+        chord = float(np.linalg.norm(ring.coords[k][ring.right[k][0]]
+                                     - ring.coords[k][ring.left[k][0]]))
+        if chord < 1e-3:
+            return None
+        edges += [chord, ring.bond[k]]
+    edges = np.array(edges)
+    best = None
+    for fraction in RING_CROWN_FRACTIONS:
+        found = ring.crown(edges, fraction * float(edges.min()) / 2.0)
+        if found is not None and (best is None or found[0] > best[0] + 1e-9):
+            best = found
+    if best is None:
+        return None
+    ring.set_poses(best[1])
+    ring.relax()
+    return ring.poses
+
+
 class ChainGrowthMC:
     """
     Self-Avoiding Random Walk chain growth using Monte Carlo.

@@ -16,7 +16,7 @@ The artifact stores:
   variants, "<name>_c<k>" with "conformer_of" and "conformer"),
 - one entry per built chain with per-monomer placements (rotation +
   translation), either from MC self-avoiding chain growth, deterministic
-  fallback, or circular ring placement,
+  fallback, or ring closure,
 - small molecules with embedded conformers,
 - (format_version 2) an ``inorganic`` list: one entry per inorganic
   component (built-in substrate slab, nanoparticle species) holding the
@@ -62,6 +62,7 @@ from ..mc.chain_growth import (
     grow_chain_deterministic,
     junction_ready,
     junction_transform,
+    ring_transforms,
     rotation_matrix_to_axis_angle,
 )
 from ..mc.junction_torsions import FREE, JunctionTorsion
@@ -1632,15 +1633,37 @@ class GeometryBuilder:
             # Single monomers are placed as whole units at box-packing time
             return [self._placement(position_names[0], None, None)]
         if topology == "ring":
-            return self._ring_placements(position_names)
+            return self._ring_placements(position_names, variants)
         if self.config.use_mc_chain_growth:
             return self._mc_placements(position_names, variants, chain_idx,
                                        junction_torsions)
         return self._deterministic_placements(position_names, variants,
                                               junction_torsions)
 
-    def _ring_placements(self, position_names: List[str]) -> List[Dict[str, Any]]:
-        """Circular placement for ring topologies."""
+    def _ring_placements(
+        self,
+        position_names: List[str],
+        variants: Dict[str, Any],
+    ) -> List[Dict[str, Any]]:
+        """
+        Ring topologies: the monomers are closed into a ring with junction
+        bonds near their covalent length and the open valences pointed
+        along them as far as the ring allows, without overlaps
+        (mc.chain_growth.ring_transforms).
+        Variants without open-valence data (geometry written before they
+        were recorded) keep the legacy circle of radius
+        offset * n / (2 pi), whose junction bonds are about 2.5 A.
+        """
+        templates = [
+            self._template_from_variant(name, variants[name])
+            for name in position_names
+        ]
+        transforms = ring_transforms(templates)
+        if transforms is not None:
+            return [
+                self._placement(name, *self._transform_fields(R, t))
+                for name, (R, t) in zip(position_names, transforms)
+            ]
         n = len(position_names)
         radius = self.config.offset * n / (2 * np.pi)
         placements = []
