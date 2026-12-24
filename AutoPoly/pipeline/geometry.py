@@ -67,6 +67,7 @@ from ..mc.chain_growth import (
 from ..mc.junction_torsions import FREE, JunctionTorsion
 from .backbone_conformers import backbone_path, conformer_library
 from ..monomers.monomer_generator import (
+    CAP_PROP,
     GEOM_MAP_PROP,
     LEFT_CONN_MAP,
     RIGHT_CONN_MAP,
@@ -199,8 +200,12 @@ class _CappedConformerGenerator(ConformerGenerator):
     three remaining bonds nearly coplanar), and nothing recorded where the
     removed bond pointed.  Here every open valence of a connection atom
     (atoms carrying the LEFT/RIGHT connection map numbers) is capped with a
-    methyl group -- a stand-in for the neighboring monomer's backbone atom
-    -- for the embedding, so the connection atom gets its proper
+    stand-in for the neighboring monomer's backbone atom -- that atom
+    (CAP_PROP) with its non-ring double-bond partners, saturated with
+    hydrogens: a methyl group for an sp3 carbon, SiH3, NH2, OH, a formyl
+    group for a carbonyl carbon (so an amide N is planar), a vinyl group
+    in a polyene; a methyl group where MMFF94 has no parameters for the
+    cap -- for the embedding, so the connection atom gets its proper
     tetrahedral/trigonal geometry and the side groups are embedded away
     from the neighbor; the caps are then dropped again and the cap
     directions kept as the atom property OPEN_VALENCE_PROP.
@@ -240,7 +245,8 @@ class _CappedConformerGenerator(ConformerGenerator):
     copies join best is kept (largest atom clearance
     over the junction torsions, joined to itself and to its mirror image as
     in isotactic and syndiotactic chains).  Identical fragments (same atoms,
-    bonds and connection marks in the same order) are embedded once.
+    bonds, connection marks and cap elements in the same order) are
+    embedded once.
     """
 
     N_CONFORMERS = 8
@@ -294,7 +300,8 @@ class _CappedConformerGenerator(ConformerGenerator):
              a.GetAtomMapNum() if a.GetAtomMapNum() in
              (LEFT_CONN_MAP, RIGHT_CONN_MAP) else 0,
              a.GetNumImplicitHs(), a.GetNumExplicitHs(),
-             a.GetNumRadicalElectrons(), int(a.GetChiralTag()))
+             a.GetNumRadicalElectrons(), int(a.GetChiralTag()),
+             a.GetProp(CAP_PROP) if a.HasProp(CAP_PROP) else "")
             for a in mol.GetAtoms()
         )
         bonds = tuple(
@@ -304,24 +311,82 @@ class _CappedConformerGenerator(ConformerGenerator):
         )
         return atoms, bonds
 
-    def _embed_capped(self, mol: Chem.Mol, sites: List[Tuple[int, int]]):
-        """(positions of mol's atoms, {conn atom: [open valence vectors]})."""
-        n = mol.GetNumAtoms()
+    #: Cap of an open valence without a recorded neighbor: a methyl group.
+    METHYL_CAP = (6, ())
+
+    @classmethod
+    def _cap_specs(cls, mol: Chem.Mol, sites: List[Tuple[int, int]]
+                   ) -> List[tuple]:
+        """
+        Cap of each site, (atomic number, ((atomic number, bond order),
+        ...)): the neighboring repeat unit's atom across the cut bond with
+        its non-ring double-bond partners (CAP_PROP) for a single open
+        valence, else a methyl group.
+        """
+        specs = []
+        for idx, n_open in sites:
+            atom = mol.GetAtomWithIdx(idx)
+            spec = cls.METHYL_CAP
+            if atom.HasProp(CAP_PROP) and n_open == 1:
+                z, extras = json.loads(atom.GetProp(CAP_PROP))
+                spec = (int(z), tuple((int(a), int(o)) for a, o in extras))
+            specs.append(spec)
+        return specs
+
+    @staticmethod
+    def _cap(mol: Chem.Mol, sites: List[Tuple[int, int]], specs: List[tuple]):
+        """(capped fragment, [(connection atom, cap atom)]); every cap atom
+        is saturated with hydrogens."""
+        table = Chem.GetPeriodicTable()
+        order = {1: Chem.BondType.SINGLE, 2: Chem.BondType.DOUBLE,
+                 3: Chem.BondType.TRIPLE}
         capped = Chem.RWMol(mol)
         caps = []
-        for idx, n_open in sites:
+
+        def add(parent: int, z: int, bond: int, n_h: int) -> int:
+            if n_h < 0:
+                raise ValueError(f"no valence left for a cap atom Z={z}")
+            new = capped.AddAtom(Chem.Atom(z))
+            capped.AddBond(parent, new, order[bond])
+            for _ in range(n_h):
+                h = capped.AddAtom(Chem.Atom(1))
+                capped.AddBond(new, h, Chem.BondType.SINGLE)
+            return new
+
+        for (idx, n_open), (z, extras) in zip(sites, specs):
             atom = capped.GetAtomWithIdx(idx)
             atom.SetNumRadicalElectrons(0)
             atom.SetNoImplicit(True)
             for _ in range(n_open):
-                cap = capped.AddAtom(Chem.Atom(6))
-                capped.AddBond(idx, cap, Chem.BondType.SINGLE)
-                for _ in range(3):
-                    h = capped.AddAtom(Chem.Atom(1))
-                    capped.AddBond(cap, h, Chem.BondType.SINGLE)
+                used = 1 + sum(o for _, o in extras)
+                cap = add(idx, z, 1, table.GetDefaultValence(z) - used)
+                for zx, o in extras:
+                    add(cap, zx, o, table.GetDefaultValence(zx) - o)
                 caps.append((idx, cap))
         capped = capped.GetMol()
         Chem.SanitizeMol(capped)
+        return capped, caps
+
+    def _embed_capped(self, mol: Chem.Mol, sites: List[Tuple[int, int]]):
+        """(positions of mol's atoms, {conn atom: [open valence vectors]})."""
+        n = mol.GetNumAtoms()
+        specs = self._cap_specs(mol, sites)
+        methyl = [self.METHYL_CAP] * len(sites)
+        capped = None
+        if specs != methyl:
+            # the neighboring atom sets the angle at the connection atom
+            # (Si-O-Si 140 deg in PDMS, against 119 deg for C-O-Si; a
+            # planar amide N); kept only where MMFF94 covers it, else
+            # methyl caps as before
+            try:
+                capped, caps = self._cap(mol, sites, specs)
+            except Exception:
+                capped = None
+            if capped is not None \
+                    and not AllChem.MMFFHasAllMoleculeParams(capped):
+                capped = None
+        if capped is None:
+            capped, caps = self._cap(mol, sites, methyl)
 
         params = AllChem.ETKDGv3()
         params.randomSeed = self.random_seed
@@ -604,8 +669,9 @@ class GeometryConfig:
             bond angle.  Junctions with open-valence data take their bond
             angles from the embedded monomers and ignore it.
         mc_bond_angle_max: Maximum deflection angle (deg), see above.
-        mc_intrachain_exclude_neighbors: Neighbors excluded from intra-chain
-            collision checks.
+        mc_intrachain_exclude_neighbors: Neighbors excluded from the
+            intra-chain monomer-sphere test (only for repeat units without
+            open-valence data; the others are tested atom by atom).
         offset: Nominal monomer-monomer spacing (Angstrom).
         offset_spacing: Extra spacing added to measured monomer length in
             the legacy straight-line deterministic placement (variants
@@ -619,7 +685,7 @@ class GeometryConfig:
             embedding. None keeps the historical default of 42.
         sample_backbone_torsions: MC chain growth also samples the
             rotatable backbone torsions inside the repeat units
-            (trans/gauche, from a library of up to 8 conformers per
+            (trans/gauche, from a library of up to 64 conformers per
             repeat unit, each written as its own variant; see
             pipeline/backbone_conformers.py).  False keeps every repeat
             unit rigid in its embedded conformation (backbone torsions

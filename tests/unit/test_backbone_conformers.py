@@ -189,6 +189,48 @@ class TestGeometryLibraries:
                 step = (torsions[k] - base[k]) % 45.0
                 assert min(step, 45.0 - step) == pytest.approx(0.0, abs=1e-4)
 
+    def test_library_is_unbiased(self, tmp_path):
+        """Nylon-6: the weighted mean square span of the library (left to
+        right cap) matches that of all overlap-free torsion combinations
+        (the old 8-row library with the fewest overlaps was 17% above)."""
+        import itertools
+
+        variants = _build(tmp_path, NYLON6, chains=1).data["variants"]
+        base = variants["monomer_0_1i"]
+        conn = base["connection_atoms"]
+        xyz = np.array([a["coords"] for a in base["atoms"]])
+        path = backbone_path(len(xyz), base["bonds"], conn["left"],
+                             conn["right"])
+        frag = _CappedFragment(
+            [a["element"] for a in base["atoms"]], xyz, base["bonds"],
+            conn["left"], conn["right"],
+            np.asarray(base["open_valence"]["left"]),
+            np.asarray(base["open_valence"]["right"]),
+            list(zip(path[:-1], path[1:])))
+        n = frag.n
+
+        def span2(x):
+            return float(np.sum((x[n + 1] - x[n]) ** 2))
+
+        embedded = _backbone_torsions(base)
+        states = [[((embedded[0] + 45.0 * k + 180) % 360 - 180, 1 / 8)
+                   for k in range(8)]]
+        states += [[(TRANS, .5), (60.0, .25), (-60.0, .25)]] * 4
+        states += [[((embedded[-1] + 45.0 * k + 180) % 360 - 180, 1 / 8)
+                    for k in range(8)]]
+        limit = min(1.0, frag.clearance(frag.coords)) - 1e-6
+        total = weight = 0.0
+        for combo in itertools.product(*states):
+            x = frag.build([v for v, _ in combo])
+            if frag.clearance(x) >= limit:
+                w = float(np.prod([q for _, q in combo]))
+                total += w * span2(x)
+                weight += w
+        library = sum(c["conformer"]["weight"] * span2(
+            frag.build(c["conformer"]["torsions"]))
+            for c in _conformers(variants).values())
+        assert library == pytest.approx(total / weight, rel=0.1)
+
     def test_planar_bonds_inside_units_keep_their_torsion(self, tmp_path):
         """PU: the urethane O-C(=O), C(=O)-N and N-C(=O) bonds inside the
         repeat unit keep the embedded (trans) value; all other path

@@ -34,8 +34,8 @@ generate(
 ## How SAW chain growth works
 
 1. Each chain starts from a random seed monomer.
-2. Every next monomer is joined across a **junction bond** of covalent length that points along the previous monomer's open valence (the direction of the bond cut at its `[*]`, recorded when the fragment is embedded with methyl caps and relaxed with MMFF94 (UFF where MMFF94 has no parameters), `open_valence` in `geometry.json`). The junction angles therefore come from the relaxed monomer geometry (≈ tetrahedral for sp3 backbones); the **junction torsion** is drawn from a distribution set by the chemistry of the junction bond (trans for amides and esters, see below), together with the **conformation of the repeat unit** where it has rotatable backbone bonds.
-3. Each trial is rejected if it leaves the growth box, if monomer spheres collide (with `mc_intrachain_exclude_neighbors`, default 2, bonded neighbors excluded) or if any atom comes closer than 0.65 × the sum of the van der Waals radii to an atom of the chain (pairs within two bonds across the junction excepted). When repeat-unit conformations are sampled, a trial must also leave room for the next monomer (a one-step look-ahead).
+2. Every next monomer is joined across a **junction bond** of covalent length that points along the previous monomer's open valence (the direction of the bond cut at its `[*]`, recorded when the fragment is embedded with a cap in place of the neighbouring repeat unit and relaxed with MMFF94 (UFF where MMFF94 has no parameters), `open_valence` in `geometry.json`). The cap is the neighbour's atom across the cut bond, with its non-ring double-bond partners, saturated with hydrogens: a methyl group for an sp3 carbon, a formyl group for a carbonyl carbon (so an amide N is planar), SiH3 at a siloxane O (Si–O–Si 140°, against 119° with a methyl cap), a vinyl group in a polyene. Where MMFF94 has no parameters for it, a methyl group is used. The junction angles therefore come from the relaxed monomer geometry (≈ tetrahedral for sp3 backbones); the **junction torsion** is drawn from a distribution set by the chemistry of the junction bond (trans for amides and esters, see below), together with the **conformation of the repeat unit** where it has rotatable backbone bonds.
+3. Each trial is rejected if it leaves the growth box or if any atom comes closer than 0.65 × the sum of the van der Waals radii to an atom of the chain (pairs within two bonds across the junction excepted). (Only repeat units without open-valence data are still tested as whole spheres, with `mc_intrachain_exclude_neighbors`, default 2, bonded neighbors excluded.) When repeat-unit conformations are sampled, a trial must also leave room for the next monomer (a one-step look-ahead).
 4. A monomer with no acceptable torsion makes growth backtrack 1-3 monomers; after repeated failures the chain is retried, and after 5 failed chains it falls back to deterministic placement (chains with sampled repeat-unit conformations are first retried from rigid repeat units).
 
 `mc_bond_angle_min/max` (a deflection range, not a bond angle) only apply to geometry without open-valence data.
@@ -57,33 +57,35 @@ The distributions are stored per chain in `geometry.json` (`junction_torsions`, 
 
 A repeat unit is placed as a rigid body, so without sampling, the torsions inside it keep their embedded values (anti). Long repeat units then made chains far too extended: the CH2 runs of nylon-6 and of polyurethanes stayed straight rods, and their chains spanned up to twice the box at melt density.
 
-With `GeometryConfig(sample_backbone_torsions=True)` (the default), every middle repeat unit gets a small library of backbone conformers:
+With `GeometryConfig(sample_backbone_torsions=True)` (the default), every middle repeat unit gets a library of backbone conformers:
 
 - **Rotatable backbone bonds** are the single, acyclic bonds on the path between the two connection atoms, classified as the junctions are. Amide, ester, urethane and conjugated bonds and ring bonds keep their embedded (trans) values.
 - **States:** a torsion between two sp3 atoms is trans (180°) with probability 1/2 and gauche+ or gauche− (±60°) with 1/4 each, a generic rotational-isomeric-state model without chemistry-specific parameters. Any other rotatable bond (aryl–O, aryl–C, sp2–sp3 such as CH2–C(=O)) takes one of 8 values 45° apart, starting from the embedded one. Without these, repeat units with no sp3–sp3 backbone bond (bisphenol-A polycarbonate, polylactide) were rigid, and with trans junctions their chains became rigid helices that ran into themselves.
-- **Library:** up to 8 conformers, from a stratified sample in which every torsion has exactly these frequencies. Conformers whose atoms overlap (including stand-ins for the neighbouring backbone atoms) are dropped.
+- **Library:** an unbiased sample of 64 conformations. They are drawn in stratified samples, in which every torsion has exactly these frequencies; conformations whose atoms overlap (including stand-ins for the neighbouring backbone atoms) are dropped, and the rest are collected until there are 64. A conformer's weight is its share of them. (A library used to be the 8-row sample with the fewest overlaps. Compact conformations overlap more often, so it favoured extended ones, and nylon-6 chains came out about 25% stiffer.)
 - **Variants:** each conformer is a variant of its own, `<unit>_c<k>` (and the mirror image `<unit>_c<k>_T1`), with the same atoms, types and charges as the unit. Every conformer of a repeat unit a chain uses gets an `.lt` file (in-box regrowth may switch to any of them).
 
 Chain growth draws a conformer with every junction torsion it tries.
 
 Vinyl-type units (two backbone atoms) are a special case. Their all-trans conformer is a crankshaft: a chain of such units is straight whatever its junction torsions, so these chains coil only through gauche units. When the library is built, a short pilot chain is grown from it. If gauche units do not fit next to their neighbours, as in PMMA, the library is dropped (with a log message), and the unit stays rigid with one backbone torsion at 150° so the chain can still coil.
 
-Root-mean-square end-to-end distance of MC-grown chains (first to last heavy atom, 20 chains, atactic where it applies):
+Chain stiffness of MC-grown chains: C(n) = ⟨R²(n)⟩ / (n ⟨l²⟩) over the backbone bonds of the middle repeat units, for the largest separation n (100 chains, 30 for PMMA; atactic where it applies). For a real polymer C(n) rises to the characteristic ratio C∞ as n grows:
 
-| Polymer (repeat units per chain) | 2.1.0: rigid repeat units, uniform junctions | Sampled repeat units and junctions | From the characteristic ratio C∞ |
+| Polymer (n backbone bonds) | 2.1.0 | Now | C∞ of the real polymer |
 |---|---|---|---|
-| polyethylene (60) | 65 Å | 47 Å | 43 Å (C∞ 6.7) |
-| PEO (40) | 37 Å | 40 Å | |
-| PDMS (40) | 55 Å | 32 Å | 36 Å (C∞ 6.3) |
-| polystyrene (30) | 39 Å | 42 Å | 36 Å (C∞ 9.5) |
-| PMMA (30) | 28 Å | 28 Å | |
-| polylactide (40) | 74 Å | 39 Å | |
-| nylon-6 (20) | 74 Å | 54 Å | |
-| PET (12) | 55 Å | 49 Å | |
-| bisphenol-A polycarbonate (10) | 40 Å | 40 Å | |
-| polyurethane BDO/HDI (10) | 128 Å | 41 Å | |
+| polyethylene (120) | 17.0 | 7.2 | 6.7 |
+| polypropylene (81) | 14.0 | 8.5 | about 6 |
+| polystyrene (62) | 9.3 | 12.6 | 9.5 |
+| PMMA (63) | 6.2 | 4.4 | about 8 |
+| PEO (118) | 6.6 | 5.6 | |
+| PDMS (81) | 12.5 | 6.1 | 6.3 |
+| polylactide (117) | 20.0 | 5.5 | |
+| nylon-6 (130) | 17.0 | 7.5 | about 6 |
+| nylon-6,6 (144) | 50.3 | 8.1 | about 6 |
+| PET (103) | 15.7 | 15.2 | |
+| bisphenol-A polycarbonate (99) | 7.4 | 9.3 | |
+| polyurethane BDO/HDI (131) | 59.2 | 8.2 | |
 
-The C∞ estimates use ⟨R²⟩ ≈ C∞ n l² over the backbone bonds. The rotational isomeric states are generic, without chemistry-specific energies, so the chains do not match these estimates exactly: polyethylene comes out 10% and polystyrene 16% longer, PDMS 13% shorter. Equilibration restores the chain statistics.
+(PET and polycarbonate count the bonds through each phenylene ring, so their values are not comparable with the usual C∞.) In 2.1.0, the rigid repeat units with their anti backbone torsions made most chains rods. The generic states have no chemistry-specific energies. Polyethylene, PEO, PDMS and the nylons come out close to the real polymers. Polypropylene and polystyrene come out stiffer, because gauche junctions often clash with the side groups, whose orientation in a repeat unit is fixed. PMMA comes out more flexible, because its junctions stay uniform (see above). Equilibration restores the chain statistics.
 
 Repeat units whose backbone path has no rotatable bond (polyacetylene) have no library. Ends, rings and deterministic placement always use the unit's own conformation. Set `sample_backbone_torsions=False` for rigid repeat units (the junction torsions are still classified).
 

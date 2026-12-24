@@ -809,7 +809,8 @@ class ChainGrowthMC:
           docstring); otherwise by aligning its connection axis to a cone
           around the previous one (legacy)
        b. Sample the junction torsion (and, legacy, the deflection angle)
-       c. Check for collisions (monomer spheres; atoms with junction data)
+       c. Check for collisions (atoms with junction data, else monomer
+          spheres)
        d. Accept if no collision, retry otherwise
 
     Attributes:
@@ -1372,34 +1373,26 @@ class ChainGrowthMC:
         )
         return None
 
-    def _neighbor_exclusions(self, monomer_index: int, chain_id: int) -> set:
-        """Monomer-sphere IDs exempt from the intra-chain sphere test."""
-        exclude_ids = {chain_id * 10000 + monomer_index}
-        for offset in range(-self.intrachain_exclude_neighbors,
-                            self.intrachain_exclude_neighbors + 1):
-            neighbor_idx = monomer_index + offset
-            if 0 <= neighbor_idx < monomer_index:
-                exclude_ids.add(chain_id * 10000 + neighbor_idx)
-        return exclude_ids
-
     def _junction_fit(self, prev: MonomerTemplate, prev_rotation: np.ndarray,
                       prev_translation: np.ndarray, template: MonomerTemplate,
                       coords: np.ndarray, radius: float, torsion: float,
-                      junction: Tuple[int, int], exclude_ids: set):
+                      junction: Tuple[int, int]):
         """
         (R, t, world coordinates, center) of ``template`` joined to ``prev``
-        at ``torsion`` if it passes the bounds, monomer-sphere and
-        atom-level overlap tests, else None.
+        at ``torsion`` if it passes the bounds and atom-level overlap
+        tests, else None.
+
+        The monomer-sphere test of the legacy placement is not applied:
+        the atom-level test is exact, and spheres around whole repeat units
+        (about 10 A in radius for a polyurethane unit) kept monomers three
+        apart from approaching even where no atoms overlap, which made
+        chains of long or bulky units too stiff.
         """
         R, translation = junction_transform(
             prev, prev_rotation, prev_translation, template, torsion)
         world_coords = self._transform_coords(coords, R, translation)
         monomer_center = np.mean(world_coords, axis=0)
         if not self.collision_detector.check_bounds(monomer_center, radius):
-            return None
-        if self.collision_detector.check_collision(
-            monomer_center, radius, exclude_ids=exclude_ids
-        ):
             return None
         if self._chain_atoms.worst_overlap(template, world_coords,
                                            junction) < 1.0:
@@ -1433,13 +1426,11 @@ class ChainGrowthMC:
         junction = (self._chain_atoms.offsets[-1]
                     + template.junction_site("right")[0],
                     options[0][0].junction_site("left")[0])
-        exclude_ids = self._neighbor_exclusions(monomer_index + 1, chain_id)
         for _ in range(self.lookahead_trials):
             nxt, coords, radius = options[self._draw(ahead[1])]
             torsion = self._sample_torsion(monomer_index)
             if self._junction_fit(template, R, translation, nxt, coords,
-                                  radius, torsion, junction,
-                                  exclude_ids) is not None:
+                                  radius, torsion, junction) is not None:
                 return True
         return False
 
@@ -1457,8 +1448,8 @@ class ChainGrowthMC:
         Place a monomer across a chemically oriented junction bond (both
         templates carry junction data): the junction torsion is sampled
         (and, with ``choices``, the conformation of the monomer); the trial
-        must pass the bounds, monomer-sphere and atom-level overlap tests,
-        and with ``ahead`` leave room for the next monomer.
+        must pass the bounds and atom-level overlap tests, and with
+        ``ahead`` leave room for the next monomer.
         """
         prev = prev_placement.template
         chain = self._chain_atoms
@@ -1468,7 +1459,6 @@ class ChainGrowthMC:
         # the previous monomer is the last one added to the chain atoms
         junction = (chain.offsets[-1] + prev.junction_site("right")[0],
                     template.junction_site("left")[0])
-        exclude_ids = self._neighbor_exclusions(monomer_index, chain_id)
         coords = template.get_all_coords()
         if choices is not None:
             options = self._options(choices)
@@ -1481,7 +1471,7 @@ class ChainGrowthMC:
             torsion = self._sample_torsion(monomer_index - 1)
             fit = self._junction_fit(
                 prev, prev_placement.rotation_matrix, prev_placement.position,
-                template, coords, radius, torsion, junction, exclude_ids)
+                template, coords, radius, torsion, junction)
             if fit is None:
                 continue
             R, translation, world_coords, monomer_center = fit

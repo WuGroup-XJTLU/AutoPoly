@@ -42,17 +42,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   torsions were sampled and long repeat units were straight rods: nylon-6
   and polyurethane chains came out two to three times too extended, and at
   melt density atom-level packing rejected them for spanning more than
-  twice the box. Every middle repeat unit now gets a library of up to 8
+  twice the box. Every middle repeat unit now gets a library of up to 64
   backbone conformers (each sp3-sp3 backbone torsion trans with
   probability 1/2, gauche+/- with 1/4 each; other single bonds such as
   aryl-O, aryl-C and CH2-C(=O) one of 8 values 45 deg apart; amide, ester,
-  conjugated and ring bonds keep their value), written as variants
-  `<unit>_c<k>` with the unit's atoms, types and charges, and growth draws
-  one with every junction torsion, with a one-step look-ahead. With
-  uniform junction torsions, RMS end-to-end distances (20 chains) went
-  from: nylon-6 20-mers 70 -> 37 A, BDO/HDI polyurethane 10-mers
-  129 -> 48 A, PE 60-mers 69 -> 33 A, PET 12-mers 55 -> 42 A (see the
-  next entry for the junction torsions). Vinyl units whose gauche
+  conjugated and ring bonds keep their value; an unbiased sample of 64
+  overlap-free conformations), written as variants `<unit>_c<k>` with the
+  unit's atoms, types and charges, and growth draws one with every
+  junction torsion, with a one-step look-ahead. Together with the next
+  entries (junction torsions, caps, atom-level tests), the chain
+  stiffness C(n) = <R^2(n)>/(n <l^2>) at the largest n (100 chains)
+  against 2.1.0: polyethylene 120 bonds 17.0 -> 7.2 (real C_inf 6.7),
+  polypropylene 14.0 -> 8.5 (about 6), PDMS 12.5 -> 6.1 (6.3), nylon-6
+  17.0 -> 7.5 (about 6), nylon-6,6 50 -> 8.1, BDO/HDI polyurethane
+  59 -> 8.2, polylactide 20.0 -> 5.5, PEO 6.6 -> 5.6. Polystyrene went
+  from 9.3 to 12.6 (real 9.5): gauche junctions often clash with its
+  phenyl rings, whose orientation in a repeat unit is fixed. The table is
+  in "Torsions inside the repeat units" in `docs/guides/mc-placement.md`.
+  Vinyl units whose gauche
   conformers do not fit next to their neighbours (PMMA) stay rigid, as
   before: their all-trans conformer alone would make a straight
   crankshaft. `GeometryConfig(sample_backbone_torsions=False)` restores
@@ -84,11 +91,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   do worse (PMMA, whose bulky alpha substituents shift its real states),
   that unit's junctions stay uniform. `AutoPoly.mc.JunctionTorsion` is the
   distribution; `pipeline.geometry.bond_kind` / `classify_junction` the
-  classification. With this and the previous entry, RMS end-to-end
-  distances against 2.1.0 (20 chains): PE 60-mers 65 -> 47 A (about 43 A
-  from C_inf 6.7), nylon-6 20-mers 74 -> 54 A, BDO/HDI polyurethane
-  10-mers 128 -> 41 A, polylactide 40-mers 74 -> 39 A; the table is in
-  "Torsions inside the repeat units" in `docs/guides/mc-placement.md`.
+  classification.
 - **In-box regrowth samples the backbone conformers of the repeat units**
   (output change for chains that atom-level packing regrows) — a regrown
   chain kept the conformer each repeat unit had in stage 1 and drew only
@@ -98,10 +101,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   chain growth does, and the regrown chain class instantiates and imports
   that conformer's class (`<unit>_c<k>[_T1]`, same atoms, types and
   charges). Stage 2 therefore writes an `.lt` file for every conformer of
-  a repeat unit that a chain uses, and the chain file lists them
-  (`alternatives`). Forced regrowth of nine polymers (3 chains of 12
-  units; OPLS-AA, GAFF2, OpenFF) switched 15-27 of the 36 units to another
+  a repeat unit that a chain uses (up to 64 and their mirror images, more
+  with position-specific types: 280-370 files, 4-11 MB, for a nylon-6 or
+  polyurethane build), and the chain file lists them (`alternatives`).
+  Forced regrowth of nine polymers (3 chains of 12
+  units; OPLS-AA, GAFF2, OpenFF) switched 15-30 of the 36 units to another
   conformer, and every system ran in LAMMPS.
+- **Repeat units are embedded with their neighbours as caps** (output
+  change for polymers whose repeat units join through a heteroatom, a
+  carbonyl carbon or a double-bonded carbon: polyethers, polyesters,
+  polyamides, polyurethanes, polycarbonates, polysiloxanes, polyenes, ...;
+  not for vinyl polymers) — each fragment was embedded and relaxed with a
+  methyl group on every cut bond, and the open valence (the direction of
+  the bond to the next repeat unit) came from it. So the junction angle
+  was that of a methyl neighbour: Si-O-Si was 119 deg in PDMS (C-O-Si;
+  real and MMFF94 Si-O-Si about 142 deg), and an amide N was a pyramidal
+  amine N with C-N-C 113 deg instead of 121-123 deg. In PDMS this also
+  made the internal Si-O torsions trans in only 20% of the units against
+  67% at the junctions. Now the cap is the atom across the cut bond in the
+  chain, with its non-ring double-bond partners, saturated with hydrogens
+  (SiH3, OH, NH2, a formyl group for a carbonyl carbon, a vinyl group in a
+  polyene; a methyl group for an sp3 carbon, as before); a methyl group is
+  still used where MMFF94 has no parameters for the capped fragment. Si-O-Si
+  is now 140 deg, the nylon-6 junction C-N-C 123 deg and the aramid one
+  127 deg. Identical fragments with different neighbours (in copolymers)
+  are embedded separately.
+- **MC chain growth tests atoms, not monomer spheres** (output change for
+  MC-grown chains of long or bulky repeat units: polyurethanes,
+  polyesters, polycarbonates, polystyrene, PMMA, ...) — besides the
+  atom-level overlap test, every junction trial was rejected when a sphere
+  around the new repeat unit (its C, N, O and S atoms) overlapped the
+  sphere of a repeat unit three or more positions back. For a
+  polyurethane unit that sphere is about 10 A in radius, so units could
+  not approach where no atoms overlap, and chains came out stiffer: C(n)
+  at 131 bonds 9.9 with the sphere test, 8.2 without; nylon-6,6 9.4 ->
+  8.1, PC 10.3 -> 9.3. The atom-level test (0.65 times the van der Waals
+  contact distance, every atom of the chain) is exact and is now the only
+  one for repeat units with open-valence data; units without it still use
+  the spheres (`mc_intrachain_exclude_neighbors`). PMMA, whose junction
+  torsions stay uniform, gets more flexible (C 6.2 -> 4.4 at 63 bonds,
+  real about 8).
 - **`mc_random` packs atoms instead of bounding spheres** (output change
   for every system packed with the default strategy) — `mc_random` placed
   each chain or molecule as a whole bounding sphere in a non-periodic box,

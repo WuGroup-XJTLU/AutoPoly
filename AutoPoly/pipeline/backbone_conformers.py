@@ -33,16 +33,22 @@ for the junctions between repeat units (pipeline.geometry.bond_kind):
 Amide, ester, urethane and conjugated bonds and ring bonds keep their
 embedded values.
 
-A library holds the distinct rows of a stratified sample of LIBRARY_ROWS =
-8 rows: each torsion column is a random permutation of 4 trans, 2 gauche+
-and 2 gauche- (or of the 8 free values), so every torsion has exactly
-these frequencies and gauche+/- are balanced, and the columns are
-independent of each other.  Rows whose atoms
-overlap are dropped: pairs three or more bonds apart closer than the chain
-growth contact limit, with the backbone atoms of the two neighbouring
-monomers stood in for by carbon caps along the open valences.  Of SAMPLES
-such stratified samples, the one with the most overlap-free rows is used.
-A conformer's weight is its share of the overlap-free rows.
+A library holds the distinct rows of a sample of LIBRARY_ROWS = 64
+overlap-free rows.  Rows come in stratified samples of 64: each torsion
+column is a random permutation of 32 trans, 16 gauche+ and 16 gauche- (or
+of the 8 free values, 8 times each), so every torsion has these
+frequencies and the columns are independent of each other.  Rows whose
+atoms overlap are dropped: pairs three or more bonds apart closer than the
+chain growth contact limit, with the backbone atoms of the two neighbouring
+monomers stood in for by carbon caps along the open valences.  The
+overlap-free rows of successive samples (at most SAMPLES) are collected
+until there are LIBRARY_ROWS of them; a conformer's weight is its share of
+them.  So the library is an unbiased sample of the overlap-free
+conformations.  (A library used to be the 8-row sample, of 20, with the
+most overlap-free rows: compact rows overlap more often, so it favoured
+extended conformers, and with 8 shapes of a repeat unit with six
+rotatable bonds, nylon-6 chains without excluded volume came out twice
+as stiff as the independent torsions they stand for.)
 
 Created on 2026-12-24
 @author: zwu
@@ -61,14 +67,15 @@ from ..mc.chain_growth import (
 )
 
 TRANS, GAUCHE_PLUS, GAUCHE_MINUS = 180.0, 60.0, -60.0
+#: Overlap-free rows (sampled conformations) per library.
+LIBRARY_ROWS = 64
 #: Torsion values (deg) of one stratified column: p(trans) = 1/2,
 #: p(gauche+) = p(gauche-) = 1/4.
-COLUMN = (TRANS,) * 4 + (GAUCHE_PLUS,) * 2 + (GAUCHE_MINUS,) * 2
-#: Rows (sampled conformations) per library before overlap rejection.
-LIBRARY_ROWS = len(COLUMN)
-#: Values (deg, from the embedded torsion) of one column of a free bond.
-FREE_STATES = tuple(360.0 * k / LIBRARY_ROWS for k in range(LIBRARY_ROWS))
-#: Stratified samples tried; the one with the most overlap-free rows wins.
+COLUMN = ((TRANS,) * (LIBRARY_ROWS // 2) + (GAUCHE_PLUS,) * (LIBRARY_ROWS // 4)
+          + (GAUCHE_MINUS,) * (LIBRARY_ROWS // 4))
+#: Values (deg, from the embedded torsion) of a free bond, equally likely.
+FREE_STATES = tuple(45.0 * k for k in range(8))
+#: Stratified samples at most drawn to collect LIBRARY_ROWS overlap-free rows.
 SAMPLES = 20
 #: Length (A) of the cap bonds standing in for the neighbouring monomers.
 CAP_BOND = 1.53
@@ -251,7 +258,7 @@ def conformer_library(
                                                                nxt]]))
             values.append(tuple(
                 float(round((embedded + step + 180.0) % 360.0 - 180.0, 6))
-                for step in FREE_STATES))
+                for step in FREE_STATES) * (LIBRARY_ROWS // len(FREE_STATES)))
         else:
             values.append(COLUMN)
 
@@ -267,10 +274,9 @@ def conformer_library(
     for _ in range(SAMPLES):
         columns = [rng.permutation(column) for column in values]
         rows = [tuple(float(v) for v in row) for row in zip(*columns)]
-        ok = [row for row in rows if accepted(row)]
-        if len(ok) > len(best):
-            best = ok
-        if len(best) == LIBRARY_ROWS:
+        best += [row for row in rows if accepted(row)]
+        if len(best) >= LIBRARY_ROWS:
+            best = best[:LIBRARY_ROWS]
             break
     if not best:
         return []
