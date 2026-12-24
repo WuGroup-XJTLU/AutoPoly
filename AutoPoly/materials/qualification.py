@@ -39,9 +39,7 @@ QUALIFICATION_STAGES = {
 
 #: Organic host force fields with plain/hybrid 12-6 LJ + long-range
 #: Coulomb styles that the explicit cross-term writer supports.
-#: (lopls excluded: its polymer typing fails in moltemplate on v2.0, so no
-#: lopls combination can be smoke-tested.)
-LJ_HOSTS = ("oplsaa", "gaff", "gaff2")
+LJ_HOSTS = ("oplsaa", "lopls", "gaff", "gaff2")
 
 
 @dataclass(frozen=True)
@@ -119,17 +117,19 @@ QUALIFIED_COMBINATIONS: List[QualifiedCombination] = [
         geometry_types=("cluster", "imported"),
         surface="hydroxylated",
         inorganic_ff="interface_silica",
-        polymer_ffs=("oplsaa", "gaff", "gaff2"),
+        polymer_ffs=("oplsaa", "lopls", "gaff", "gaff2"),
         motions=("rigid", "frozen"),
         cross_rule="host",
         evidence=(f"{_SMOKE}[sio2_ps_oplsaa_rigid]",
                   f"{_SMOKE}[sio2_pmma_oplsaa_rigid]",
                   f"{_SMOKE}[sio2_pe_oplsaa_frozen]",
+                  f"{_SMOKE}[sio2_pe_lopls_rigid]",
                   f"{_SMOKE}[sio2_pe_gaff_rigid]",
                   f"{_SMOKE}[sio2_pe_gaff2_rigid]",
                   f"{_SMOKE}[sio2_imported_pe_oplsaa_rigid]"),
         notes="P0-P2 reference: INTERFACE FF v1.5 silica, explicit cross "
-              "terms with the host rule (OPLS-AA geometric, GAFF arithmetic).",
+              "terms with the host rule (OPLS-AA/L-OPLS geometric, GAFF "
+              "arithmetic).",
     ),
     QualifiedCombination(
         id="sio2-interface-grafted",
@@ -154,11 +154,12 @@ QUALIFIED_COMBINATIONS: List[QualifiedCombination] = [
         geometry_types=("cluster", "imported"),
         surface="hydroxylated",
         inorganic_ff="clayff_silica",
-        polymer_ffs=("oplsaa",),
+        polymer_ffs=("oplsaa", "lopls"),
         motions=("rigid",),
         cross_rule="arithmetic",
-        evidence=(f"{_SMOKE}[sio2clayff_pe_oplsaa_rigid]",),
-        notes="CLAYFF Lorentz-Berthelot cross terms with OPLS-AA.",
+        evidence=(f"{_SMOKE}[sio2clayff_pe_oplsaa_rigid]",
+                  f"{_SMOKE}[sio2clayff_pe_lopls_rigid]"),
+        notes="CLAYFF Lorentz-Berthelot cross terms with OPLS-AA/L-OPLS.",
     ),
     QualifiedCombination(
         id="al2o3-clayff-hydroxylated",
@@ -167,11 +168,12 @@ QUALIFIED_COMBINATIONS: List[QualifiedCombination] = [
         geometry_types=("cluster",),
         surface="hydroxylated",
         inorganic_ff="clayff_alumina",
-        polymer_ffs=("oplsaa",),
+        polymer_ffs=("oplsaa", "lopls"),
         motions=("rigid", "frozen"),
         cross_rule="arithmetic",
         evidence=(f"{_SMOKE}[al2o3_pe_oplsaa_rigid]",
-                  f"{_SMOKE}[al2o3_pe_oplsaa_frozen]"),
+                  f"{_SMOKE}[al2o3_pe_oplsaa_frozen]",
+                  f"{_SMOKE}[al2o3_pe_lopls_rigid]"),
         notes="Facet-agnostic bond-valence hydroxylation (incl. aqua "
               "ligands); CLAYFF charges = 0.525 x formal charges.",
     ),
@@ -182,10 +184,11 @@ QUALIFIED_COMBINATIONS: List[QualifiedCombination] = [
         geometry_types=("cluster",),
         surface="stoichiometric",
         inorganic_ff="clayff_alumina",
-        polymer_ffs=("oplsaa",),
+        polymer_ffs=("oplsaa", "lopls"),
         motions=("rigid",),
         cross_rule="arithmetic",
-        evidence=(f"{_SMOKE}[al2o3dry_pe_oplsaa_rigid]",),
+        evidence=(f"{_SMOKE}[al2o3dry_pe_oplsaa_rigid]",
+                  f"{_SMOKE}[al2o3dry_pe_lopls_rigid]"),
         notes="Dry stoichiometric cut; under-coordinated surface Al.",
     ),
     QualifiedCombination(
@@ -195,14 +198,16 @@ QUALIFIED_COMBINATIONS: List[QualifiedCombination] = [
         geometry_types=("sheet", "rod"),
         surface="h_passivated",
         inorganic_ff="oplsaa_aromatic_carbon",
-        polymer_ffs=("oplsaa",),
+        polymer_ffs=("oplsaa", "lopls"),
         motions=("rigid", "frozen"),
         cross_rule="host",
         evidence=(f"{_SMOKE}[graphene_pe_oplsaa_rigid]",
                   f"{_SMOKE}[graphene_pe_oplsaa_frozen]",
+                  f"{_SMOKE}[graphene_pe_lopls_rigid]",
                   f"{_SMOKE}[cnt_pe_oplsaa_rigid]"),
         notes="OPLS-AA aromatic CA/HA parameters: qualified with the "
-              "OPLS-AA host only.",
+              "OPLS-AA and L-OPLS hosts (L-OPLS keeps the OPLS-AA "
+              "aromatic parameters).",
     ),
     QualifiedCombination(
         id="au-interface-lj",
@@ -211,10 +216,11 @@ QUALIFIED_COMBINATIONS: List[QualifiedCombination] = [
         geometry_types=("cluster",),
         surface="bare",
         inorganic_ff="interface_metal_au",
-        polymer_ffs=("oplsaa", "gaff2"),
+        polymer_ffs=("oplsaa", "lopls", "gaff2"),
         motions=("rigid",),
         cross_rule="host",
         evidence=(f"{_SMOKE}[au_pe_oplsaa_rigid]",
+                  f"{_SMOKE}[au_pe_lopls_rigid]",
                   f"{_SMOKE}[au_pe_gaff2_rigid]"),
         notes="Effective 12-6 LJ interfacial model (Heinz 2008); no image "
               "charges; never mixed with EAM.",
@@ -226,10 +232,11 @@ QUALIFIED_COMBINATIONS: List[QualifiedCombination] = [
         geometry_types=("cluster",),
         surface="bare",
         inorganic_ff="interface_metal_ag",
-        polymer_ffs=("oplsaa",),
+        polymer_ffs=("oplsaa", "lopls"),
         motions=("rigid",),
         cross_rule="host",
-        evidence=(f"{_SMOKE}[ag_pe_oplsaa_rigid]",),
+        evidence=(f"{_SMOKE}[ag_pe_oplsaa_rigid]",
+                  f"{_SMOKE}[ag_pe_lopls_rigid]"),
         notes="Qualified separately from gold.",
     ),
 ]

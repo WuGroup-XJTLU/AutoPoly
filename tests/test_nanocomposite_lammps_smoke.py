@@ -82,6 +82,28 @@ CASES = {
     "ag_pe_oplsaa_rigid": (PE, 20, "oplsaa", dict(
         material="Ag", radius=8.0, count=1, motion="rigid"),
         "ag-interface-lj"),
+    # L-OPLS hosts (same functional form and geometric mixing as OPLS-AA)
+    "sio2_pe_lopls_rigid": (PE, 20, "lopls", dict(
+        material="SiO2", radius=9.0, count=1, motion="rigid"),
+        "sio2-interface-hydroxylated"),
+    "sio2clayff_pe_lopls_rigid": (PE, 20, "lopls", dict(
+        material="SiO2", radius=9.0, count=1, motion="rigid",
+        force_field="clayff"), "sio2-clayff-hydroxylated"),
+    "al2o3_pe_lopls_rigid": (PE, 20, "lopls", dict(
+        material="Al2O3", radius=8.0, count=1, motion="rigid"),
+        "al2o3-clayff-hydroxylated"),
+    "al2o3dry_pe_lopls_rigid": (PE, 20, "lopls", dict(
+        material="Al2O3", radius=9.0, count=1, motion="rigid",
+        surface="stoichiometric"), "al2o3-clayff-stoichiometric"),
+    "graphene_pe_lopls_rigid": (PE, 20, "lopls", dict(
+        material="C", shape="sheet", length=22.0, width=20.0, count=1,
+        motion="rigid"), "c-oplsaa-graphene"),
+    "au_pe_lopls_rigid": (PE, 20, "lopls", dict(
+        material="Au", radius=8.0, count=1, motion="rigid"),
+        "au-interface-lj"),
+    "ag_pe_lopls_rigid": (PE, 20, "lopls", dict(
+        material="Ag", radius=8.0, count=1, motion="rigid"),
+        "ag-interface-lj"),
 }
 
 

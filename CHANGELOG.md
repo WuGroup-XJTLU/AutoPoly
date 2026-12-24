@@ -18,6 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   growth samples the backbone torsions inside the repeat units (see
   Changed and "Torsions inside the repeat units" in
   `docs/guides/mc-placement.md`).
+- **L-OPLS hosts for nanoparticle fillers**: the qualification matrix
+  now lists `lopls` wherever OPLS-AA is qualified (silica with INTERFACE
+  or CLAYFF, alumina, graphene/CNT, gold, silver), each with its own
+  LAMMPS smoke test; L-OPLS has the OPLS-AA functional form and geometric
+  mixing. It was left out because its polymer typing failed in moltemplate
+  before 2.1.0. Grafted silica (`silyl_ether`) stays OPLS-AA only: the
+  linkage terms come from OPLS-AA.
 - **`seed=` for bead-spring models** (`BeadSpringPolymer`,
   `BeadSpringPolymer.kremer_grest`, `BeadSpringSystem`): the SAW,
   geometric and MC configurations and the CG filler placement draw from
