@@ -45,7 +45,7 @@ sequence=["A", "A", "B", "B"]      # explicit per-bead list
 Topologies:
 
 - `"linear"` — chain with two free ends
-- `"ring"` — cyclic chain; the generator spends extra trials closing the ring (`SAWConfig.ring_closure_trials`, `ring_closure_tolerance`)
+- `"ring"` — cyclic chain; the generator keeps the growing arc within reach of the first bead and spends extra trials closing the ring (`SAWConfig.ring_closure_trials`, `ring_closure_tolerance`)
 
 ## Architectures (graph core)
 
@@ -152,6 +152,18 @@ moltemplate object sharing one bead-type table, so mixed systems
 | `"mc"` | Slow | Monte Carlo pre-equilibration (`MCConfig`) — relaxed starting configurations |
 
 The SAW generator shares its collision detector with the atomistic [MC placement engine](mc-placement.md); box size comes from the target bead density (default 0.85 beads/σ³). If a chain fails to grow (crowded box, branched architecture), the whole-system generation is retried up to `SAWConfig.system_retries` times (default 3) before falling back to geometric placement; for branched chains at melt density, generate at a moderate density (~0.3–0.4) and compress with NPT.
+
+Rings and other cyclic architectures (tadpoles, custom graphs with cycles) grow as one arc per cycle; every bead of the arc stays within reach of the bead the cycle closes on (at most as many bond lengths away as bonds remain), so closing does not depend on luck. When a bead cannot be placed, the generator backtracks deeper and deeper until the chain gets past that bead.
+
+### Reproducibility
+
+Pass `seed=` to `BeadSpringPolymer`, `BeadSpringPolymer.kremer_grest` or `BeadSpringSystem` to make the configurations (SAW, geometric and MC generation, filler placement) reproducible:
+
+```python
+bsp = BeadSpringPolymer(..., seed=7)   # same seed -> same coordinates
+```
+
+The model then draws from its own random generator and leaves numpy's global RNG untouched. Without `seed`, the generators draw from numpy's global RNG, so `np.random.seed(...)` before generating also gives reproducible runs.
 
 ## Output backends
 

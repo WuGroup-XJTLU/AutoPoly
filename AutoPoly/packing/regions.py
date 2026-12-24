@@ -217,13 +217,28 @@ class PlacedItem:
                  MoleculePlacement) | ("command", lt_command_string) —
                  whatever the strategy needs to emit the lt command after
                  filtering.
+        points: Optional (n, 3) atom positions wrapped into the box
+                (atom-level strategies).  When given, a conservative
+                region removes the instance if any atom lies inside it,
+                instead of testing the bounding sphere (which cannot see
+                atoms that wrap through a periodic boundary).
     """
     unit_id: str
     instance_name: str
     role: str
     position: Sequence[float]
     radius: float
-    payload: Tuple[str, Any]
+    payload: Any
+    points: Optional[np.ndarray] = None
+
+
+def _region_hit(region: "CarveRegion", item: PlacedItem) -> bool:
+    """Whether ``region`` removes ``item`` (see PlacedItem.points)."""
+    if not region.matches_role(item.role):
+        return False
+    if region.conservative and item.points is not None:
+        return any(region.contains(p) for p in item.points)
+    return region.contains(item.position, item.radius)
 
 
 def apply_carve_regions(
@@ -249,8 +264,7 @@ def apply_carve_regions(
     for item in items:
         hit = None
         for region in regions:
-            if region.matches_role(item.role) and \
-                    region.contains(item.position, item.radius):
+            if _region_hit(region, item):
                 hit = region
                 break
         if hit is None:

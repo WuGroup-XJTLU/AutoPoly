@@ -10,12 +10,14 @@ units (from a UnitLibrary manifest) inside the simulation box:
                   PlacementStrategy ABC
 - registry.py:    strategy registry (built-ins + user-defined at runtime)
 - grid.py:        deterministic planar grid placement
-- random_mc.py:   Monte Carlo random placement with collision detection
+- random_mc.py:   default strategy "mc_random": atom-level random packing
+                  (the engine of nanocomposite.py)
 - on_substrate.py: film-on-substrate placement (physical slab + film)
 - regions.py:     carve regions (CutAbove/CutBelow/Cylinder/BoxRegion) for
                   whole-instance subtract after placement
-- nanocomposite.py: filler-first, obstacle-aware atom-level packing of
-                  nanoparticles + polymer matrix ("nanocomposite_mc")
+- nanocomposite.py: atom-level packing engine: nanoparticle fillers first,
+                  then an obstacle-aware matrix ("nanocomposite_mc" =
+                  "mc_random")
 - collision_geometry.py: periodic voxel collision grid, PBC contact checks
 
 Created on 2026-07-30

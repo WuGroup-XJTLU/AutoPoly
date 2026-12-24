@@ -51,7 +51,13 @@ from ..forcefields.partial_charges import (
     compute_partial_charges,
     neutralize_composition,
 )
-from .geometry import GEOMETRY_DIRNAME, GEOM_MAP_BASE, GeometryBuilder
+from .geometry import (
+    GEOMETRY_DIRNAME,
+    GEOM_MAP_BASE,
+    GeometryBuilder,
+    conformer_index,
+    variant_root,
+)
 from ..monomers.monomer_generator import (
     INTER_BOND_MAP_START,
     AtomTypingError,
@@ -417,7 +423,8 @@ class UnitTyper:
 
         from .unit_coords import chain_template_data
 
-        data = chain_template_data(unit.id, chain, self.geometry["variants"])
+        data = chain_template_data(unit.id, chain, self.geometry["variants"],
+                                   alternatives=True)
         fname = f"{unit.id}.chain.json"
         (self.output_dir / fname).write_text(json.dumps(data))
         return fname
@@ -516,16 +523,24 @@ class UnitTyper:
             for model_id, mol in typed_chains.items()
         }
         variants = self.geometry["variants"]
+        # backbone conformers: every conformer of a repeat unit a chain
+        # uses gets a file (in-box regrowth may switch conformers)
+        used = {variant_root(variants, p["variant"])
+                for chain in self.geometry["chains"]
+                for p in chain["placements"]}
+        names = [name for name, variant in variants.items()
+                 if not variant.get("conformer_of")
+                 or variant_root(variants, name) in used]
         rows = {
             name: self._typed_atom_rows(
-                variant, typed_chains[variant["model_id"]],
-                lookups[variant["model_id"]], name)
-            for name, variant in variants.items()
+                variants[name], typed_chains[variants[name]["model_id"]],
+                lookups[variants[name]["model_id"]], name)
+            for name in names
         }
         self._neutralize_variants(rows)
         written = []
-        for name, variant in variants.items():
-            self._write_monomer_lt(name, variant, rows[name])
+        for name in names:
+            self._write_monomer_lt(name, variants[name], rows[name])
             written.append(f"{name}.lt")
         return written
 
@@ -549,6 +564,13 @@ class UnitTyper:
         a variant "<name>_p<pos>" (and "<name>_p<pos>_T1"): the same atoms,
         bonds and coordinates, joined by map numbers to that position, so
         it takes that position's types and charges.
+
+        Positions are grouped by the chemistry they share
+        (geometry.variant_root: mirror images and backbone conformers
+        belong to their base variant); a split variant of a base variant
+        with backbone conformers gets "<name>_p<pos>_c<k>" (and its _T1)
+        for every conformer k, with that conformer's coordinates, and a
+        split position that uses conformer k uses it.
 
         The chain placements in self.geometry are remapped onto the new
         variants (in memory; geometry.json is not changed). Ring topologies
@@ -574,11 +596,11 @@ class UnitTyper:
 
             positions: Dict[str, List[int]] = {}
             for pos, p in enumerate(chains[0]["placements"]):
-                name = p["variant"]
-                base = variants[name].get("t1_variant_of") or name
+                base = variant_root(variants, p["variant"])
                 positions.setdefault(base, []).append(pos)
 
             remap: Dict[int, str] = {}
+            split_maps: Dict[str, List[int]] = {}
             for base, poss in positions.items():
                 if len(poss) < 2:
                     continue
@@ -621,6 +643,7 @@ class UnitTyper:
                             t1, t1_variant_of=name, atoms=[
                                 dict(a, map_num=m)
                                 for a, m in zip(t1["atoms"], maps)])
+                    split_maps[name] = maps
                     for pos, _ in members:
                         remap[pos] = name
                     diff = [f"{entry['atoms'][k]['element']}{k + 1} "
@@ -634,11 +657,49 @@ class UnitTyper:
                         f"{', ...' if len(diff) > 6 else ''}); "
                         f"they use {name}.lt"
                     )
+            # every backbone conformer of a split variant's base (in-box
+            # regrowth may switch a position to any of them)
+            for name, maps in split_maps.items():
+                base = variant_root(variants, name)
+                for cname, entry in list(variants.items()):
+                    if entry.get("conformer_of") == base:
+                        self._split_conformer(name, cname,
+                                              int(entry["conformer"]["index"]),
+                                              maps)
             for chain in chains:
                 for pos, p in enumerate(chain["placements"]):
                     if pos in remap:
-                        is_t1 = bool(variants[p["variant"]].get("t1_variant_of"))
-                        p["variant"] = remap[pos] + ("_T1" if is_t1 else "")
+                        current = p["variant"]
+                        is_t1 = bool(variants[current].get("t1_variant_of"))
+                        name = remap[pos]
+                        k = conformer_index(variants, current)
+                        if k is not None:
+                            name = self._split_conformer(
+                                name, current, k, split_maps[name])
+                        p["variant"] = name + ("_T1" if is_t1 else "")
+
+    def _split_conformer(self, split: str, current: str, k: int,
+                         maps: List[int]) -> str:
+        """
+        "<split>_c<k>" (and its _T1): backbone conformer k of a split
+        position, i.e. the coordinates of conformer variant ``current``
+        (or its mirror twin) with the split position's map numbers.
+        """
+        variants = self.geometry["variants"]
+        name = f"{split}_c{k}"
+        if name in variants:
+            return name
+        plain = variants[current].get("t1_variant_of") or current
+        entry = variants[plain]
+        variants[name] = dict(entry, conformer_of=split, atoms=[
+            dict(a, map_num=m) for a, m in zip(entry["atoms"], maps)])
+        mirror = variants.get(f"{plain}_T1")
+        if mirror is not None:
+            variants[f"{name}_T1"] = dict(
+                mirror, t1_variant_of=name, conformer_of=f"{split}_T1",
+                atoms=[dict(a, map_num=m)
+                       for a, m in zip(mirror["atoms"], maps)])
+        return name
 
     @staticmethod
     def _occurrence_order(
@@ -699,12 +760,12 @@ class UnitTyper:
         position (shared by all positions with the same variant), so the
         written total can differ from the typed chain's.  The variants of a
         model are shifted together for the model's chain composition
-        (_T1 mirror variants share their parent's charges); variants used by
-        no chain, or by chains of different compositions, are made neutral
-        one by one.
+        (_T1 mirror variants and backbone conformers share their base
+        variant's charges); variants used by no chain, or by chains of
+        different compositions, are made neutral one by one.
         """
         variants = self.geometry["variants"]
-        parent = {n: variants[n].get("t1_variant_of") or n for n in rows}
+        parent = {n: variant_root(variants, n) for n in rows}
         compositions: Dict[str, List[Counter]] = {}
         for chain in self.geometry["chains"]:
             compositions.setdefault(chain["model_id"], []).append(
@@ -1157,7 +1218,7 @@ class UnitTyper:
         follows the marker numbers.
 
         Returns:
-            Dict with "occurrences" (per-position dicts with a
+            Dict with "model_id", "occurrences" (per-position dicts with a
             chain_idx -> lt_idx map), "internal" (per-position internal terms
             in lt indexing), "boundary" (terms spanning monomers, as
             (kind, [(pos, lt_idx)...], param_id)) and "resolved" (filled by
@@ -1173,11 +1234,8 @@ class UnitTyper:
 
         occurrences = []
         for pos, frag in enumerate(ordered):
-            name = placements[pos]["variant"]
+            name = variant_root(geom["variants"], placements[pos]["variant"])
             entry = geom["variants"][name]
-            base = entry.get("t1_variant_of")
-            if base:
-                name, entry = base, geom["variants"][base]
             occ_map, is_rep = self._openff_occurrence_map(mol, frag, entry)
             occurrences.append({
                 "pos": pos,
@@ -1224,6 +1282,7 @@ class UnitTyper:
             put("impropers", (i, j, k, l), pid)
 
         return {
+            "model_id": model_id,
             "occurrences": occurrences,
             "internal": internal,
             "boundary": boundary,
@@ -1511,20 +1570,44 @@ class UnitTyper:
         )
 
     def _openff_write_variants(self, decomp, pm) -> List[str]:
-        """Write the variant .lt files decided by _openff_resolve_variant_groups."""
+        """
+        Write the variant .lt files decided by _openff_resolve_variant_groups,
+        plus "<file>_c<k>[_T1]" for every backbone conformer k of the base
+        variant a chain of the model uses at the group's positions (same
+        terms and charges, the conformer's coordinates; in-box regrowth may
+        switch a position to any of them).
+        """
         geom = self.geometry
+        variants = geom["variants"]
+        chains = [c for c in geom["chains"]
+                  if c["model_id"] == decomp["model_id"]]
         written: List[str] = []
         for g in decomp["groups"]:
             file_base = g["file_base"]
             self._openff_write_variant_file(file_base, g["use_occ"], decomp, pm)
             written.append(f"{file_base}.lt")
-            t1_entry = geom["variants"].get(f"{g['base_name']}_T1")
+            t1_entry = variants.get(f"{g['base_name']}_T1")
             if t1_entry is not None:
                 self._openff_write_variant_file(
                     f"{file_base}_T1", g["use_occ"], decomp, pm,
                     atoms_override=t1_entry["atoms"],
                 )
                 written.append(f"{file_base}_T1.lt")
+            roots = {variant_root(variants, chain["placements"][pos]["variant"])
+                     for chain in chains for pos in g["positions"]}
+            for name, entry in variants.items():
+                k = conformer_index(variants, name)
+                if k is None or variant_root(variants, name) not in roots:
+                    continue
+                is_t1 = bool(entry.get("t1_variant_of"))
+                fname = f"{file_base}_c{k}" + ("_T1" if is_t1 else "")
+                if f"{fname}.lt" in written:
+                    continue
+                self._openff_write_variant_file(
+                    fname, g["use_occ"], decomp, pm,
+                    atoms_override=entry["atoms"],
+                )
+                written.append(f"{fname}.lt")
         return written
 
     def _openff_write_variant_file(
@@ -1660,12 +1743,13 @@ class UnitTyper:
             resolved = decomp["resolved"]
 
             # Remap placement variant names onto the written files, keeping
-            # the _T1 spelling where the geometry uses it.
+            # the backbone conformer and _T1 spelling of the geometry.
             remapped = []
             for pos, p in enumerate(placements):
                 name = p["variant"]
                 is_t1 = bool(self.geometry["variants"][name].get("t1_variant_of"))
-                file_base = resolved[pos]
+                k = conformer_index(self.geometry["variants"], name)
+                file_base = resolved[pos] + ("" if k is None else f"_c{k}")
                 remapped.append({
                     **p, "variant": file_base + ("_T1" if is_t1 else "")
                 })

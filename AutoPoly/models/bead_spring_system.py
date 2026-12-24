@@ -39,6 +39,7 @@ import numpy as np
 
 from ..core.logger import setup_logger
 from .architectures import BeadArchitecture
+from .bead_rng import make_source, rng, with_own_source
 from .bead_spring import (
     AngleType,
     BeadType,
@@ -91,6 +92,9 @@ class BeadSpringSystem:
         mc_config: MC equilibration configuration.
         backend: Output backend used by :meth:`generate`: "moltemplate"
             (default) or "direct".
+        seed: Seed of the system's own random generator (chain
+            configurations, filler placement and orientations); None
+            (default) uses numpy's global RNG (``np.random.seed``).
 
     Raises:
         ValueError: If parameters are invalid.
@@ -122,6 +126,7 @@ class BeadSpringSystem:
         saw_config: Optional[SAWConfig] = None,
         mc_config: Optional[MCConfig] = None,
         backend: str = "moltemplate",
+        seed: Optional[int] = None,
     ) -> None:
         if backend not in self.VALID_BACKENDS:
             raise ValueError(f"Backend must be one of: {self.VALID_BACKENDS}")
@@ -167,6 +172,10 @@ class BeadSpringSystem:
 
         # Output backend ("moltemplate" default, or "direct")
         self._backend = backend
+
+        # Own random source (None: numpy's global RNG); see models.bead_rng
+        self.seed = seed
+        self._rng = make_source(seed)
 
         # Species: list of (architecture, n_chains, species_name)
         self._species: List[Tuple[BeadArchitecture, int, str]] = []
@@ -365,7 +374,7 @@ class BeadSpringSystem:
             pos_map = {0: offset.copy()}
             for bead in order[1:]:
                 parent = parents[bead]
-                direction = np.random.normal(size=3)
+                direction = rng().normal(size=3)
                 direction /= np.linalg.norm(direction)
                 pos_map[bead] = pos_map[parent] + direction * self.bond_length
             for i in range(arch.n_beads):
@@ -382,6 +391,7 @@ class BeadSpringSystem:
             for i, j in arch.bonds:
                 self._bonds.append((start + i, start + j))
 
+    @with_own_source
     def saw_generate(self, saw_config: Optional[SAWConfig] = None) -> bool:
         """
         Generate the mixture configuration using graph-based SAW.
@@ -462,6 +472,7 @@ class BeadSpringSystem:
         )
         return True
 
+    @with_own_source
     def equilibrate(self, mc_config: Optional[MCConfig] = None) -> None:
         """
         Pre-equilibrate the mixture with Monte Carlo moves.
@@ -535,6 +546,7 @@ class BeadSpringSystem:
             for arch in self._chain_architectures
         ]
 
+    @with_own_source
     def generate(
         self,
         backend: Optional[str] = None,
@@ -561,6 +573,7 @@ class BeadSpringSystem:
         else:
             self.generate_data_file()
 
+    @with_own_source
     def generate_data_file(self) -> None:
         """Generate the LAMMPS data file (and input script) for the mixture
         (direct backend)."""
@@ -707,6 +720,7 @@ class BeadSpringSystem:
         )
         logger.info(f"Generated bead-spring mixture files in {self.path}")
 
+    @with_own_source
     def generate_moltemplate(self, run_moltemplate: bool = True) -> Path:
         """
         Generate moltemplate .lt files (and optionally run moltemplate) for

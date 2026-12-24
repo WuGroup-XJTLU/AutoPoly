@@ -235,25 +235,31 @@ class PackingContext:
     Attributes:
         units: Typed unit manifest from stage 2.
         box: Box specification (explicit size or auto).
-        mc_max_attempts: Maximum random placement attempts per instance.
+        mc_max_attempts: Maximum random placement attempts per instance
+                (None = the strategy's default: 10000 for "on_substrate",
+                NanocompositePacking.max_attempts for "mc_random").
         rng_seed: Optional seed for reproducible stochastic strategies.
         offset: Nominal monomer-monomer spacing in Angstrom (grid layout,
                 chain-length box estimates).
-        monomer_density: Target monomer density (monomers/A^3) for box sizing.
+        monomer_density: Monomer number density (monomers/A^3) for box
+                sizing (None = the strategy's default: 0.085 for the
+                "on_substrate" film; "mc_random" sizes the box by mass
+                density, NanocompositePacking.initial_density, and only
+                enlarges it where this density asks for a larger box).
         substrate: Optional SubstrateSpec (required by the "on_substrate"
                    strategy; ignored otherwise).
         subtract: Optional list of CarveRegion specs applied to placed
                   instances before lt command emission (whole-instance
                   removal; supported by "mc_random" and "on_substrate").
         nanocomposite: Optional NanocompositePacking configuration
-                  ("nanocomposite_mc" strategy).
+                  ("mc_random" / "nanocomposite_mc" strategy).
     """
     units: UnitLibrary
     box: BoxSpec = field(default_factory=BoxSpec)
-    mc_max_attempts: int = 10000
+    mc_max_attempts: Optional[int] = None
     rng_seed: Optional[int] = None
     offset: float = 4.0
-    monomer_density: float = 0.085
+    monomer_density: Optional[float] = None
     substrate: Optional[SubstrateSpec] = None
     subtract: Optional[List["CarveRegion"]] = None
     nanocomposite: Optional[object] = None
@@ -312,7 +318,8 @@ def reject_inorganic_units(ctx: "PackingContext", strategy: str,
     if bad:
         raise ValidationError(
             f"Strategy '{strategy}' cannot place inorganic unit(s) {bad}: "
-            "use strategy='nanocomposite_mc' for nanoparticle fillers, or "
+            "use the atom-level strategy 'mc_random' (the default; alias "
+            "'nanocomposite_mc') for nanoparticle fillers, or "
             "SubstrateSpec(builder=...) with 'on_substrate' for built-in "
             "slabs"
         )

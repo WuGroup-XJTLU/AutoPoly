@@ -56,7 +56,7 @@ AutoPoly does not ship AmberTools (`conda install -c conda-forge ambertools`). T
 
 Some GAFF/GAFF2 types have few parameters of their own: in AmberTools, parmchk2 fills in the rest from an equivalent type (for example the GAFF2 amide N-H type `ns` from `n`, ring carbons `c5`/`c6` from `c3`). AutoPoly does the same for parmchk2's equivalent types when it writes the parameter file; a parameter defined for the type itself always takes precedence.
 
-gaff.dat and gaff2.dat also leave many torsions to parmchk2's *corresponding* types — for example the torsions across a cyclopropyl–CH bond (`cx-cx-c3-hc`, from `hc-c3-c3-c3`), the ring torsions of furan and thiophene (`cc-cd-os-cd`, from `X-c2-os-X`), or styrene's vinyl torsion (`ca-ca-ce-ha`, from `X-c2-ca-X`). When moltemplate leaves an angle or dihedral out, AutoPoly picks the best-matching rule through parmchk2's corresponding types (fewest substitutions at the central atoms first, specific rules before generic ones), writes one rule per missing term to `gaff_corresponding.lt`/`gaff2_corresponding.lt`, runs moltemplate again and logs a warning listing each term and its source. These parameters are approximate, as parmchk2's are; fit them if those torsions matter. If a term still has no parameters, AutoPoly logs a warning listing the atom types of the missing terms.
+gaff.dat and gaff2.dat also leave many torsions to parmchk2's *corresponding* types — for example the torsions across a cyclopropyl–CH bond (`cx-cx-c3-hc`, from `hc-c3-c3-c3`), the ring torsions of furan and thiophene (`cc-cd-os-cd`, from `X-c2-os-X`), or styrene's vinyl torsion (`ca-ca-ce-ha`, from `X-c2-ca-X`). When moltemplate leaves an angle or dihedral out, AutoPoly picks the best-matching rule through parmchk2's corresponding types (fewest substitutions at the central atoms first, specific rules before generic ones), writes one rule per missing term to `gaff_corresponding.lt`/`gaff2_corresponding.lt`, runs moltemplate again and logs a warning listing each term and its source. These parameters are approximate, as parmchk2's are; fit them if those torsions matter. If a term still has no parameters, AutoPoly handles it as described in [Missing bonded parameters](#missing-bonded-parameters).
 
 ### DREIDING — `"dreiding"`
 
@@ -119,6 +119,41 @@ Partial charges are written per atom in the Atoms section of `system.data`. Each
 - To use other charges (e.g. RESP), edit the charge column of `system.data`.
 
 `system.in.charges` holds moltemplate's per-type `set type ... charge` lines for OPLS-AA/L-OPLS only while they agree with `system.data`; otherwise (and for COMPASS) it contains just a note. The generated run scripts do not include it, and including it after `read_data` would replace the per-atom charges.
+
+## Missing bonded parameters
+
+OPLS-AA, L-OPLS, GAFF, GAFF2, DREIDING and COMPASS give each bond, angle and dihedral its parameters through moltemplate "By Type" rules that match the atom types (for OPLS-AA, L-OPLS and COMPASS, the *bonded classes* of the types: OPLS-AA type `57_bCT_aCT_dCT_iCT` has bond, angle, dihedral and improper class CT). When no rule matches a term:
+
+| Term | Result |
+|---|---|
+| Bond | moltemplate cannot build the bond; AutoPoly stops with an error naming the two atom types and their bond classes |
+| Angle | moltemplate leaves the angle out of `system.data`; AutoPoly stops with an error listing the missing type combinations, with the angle classes in `[]` |
+| Dihedral | also left out; AutoPoly logs a warning listing them (those dihedrals get no torsional barrier) |
+
+GAFF and GAFF2 first fill missing angles and dihedrals from parmchk2's corresponding types (see [GAFF/GAFF2 atom typing](#gaffgaff2-atom-typing)), and the COMPASS typing already refuses chemistry its parameters do not cover. OPLS-AA and L-OPLS have no such fallback. Some common chemistry has no parameters there, for example the O–C–O angle of carbonates (polycarbonate), the C–S–C and C–C–S ring angles of thiophene, the backbone angle of polyacetylene, and the CH2–CF2 bond and the angles around CF2 of PVDF.
+
+For such a system, choose another force field or supply the missing parameters. Write them in a moltemplate file that adds to the force field's namespace (`OPLSAA` for `"oplsaa"` and `"lopls"`; `GAFF`, `GAFF2`, `DREIDING`, `COMPASS`), and pass it as `extra_parameters`:
+
+```
+# ct_ct_cy.lt: the CT-CT-CY angle of ethylcyclopropane and
+# poly(vinylcyclopropane), which OPLS-AA lacks
+OPLSAA {
+  write_once("In Settings") {
+    angle_coeff @angle:CT_CT_CY  58.35 112.7   # K (kcal/mol/rad^2), theta0 (deg)
+  }
+  write_once("Data Angles By Type") {
+    @angle:CT_CT_CY @atom:*_b*_aCT*_d*_i* @atom:*_b*_aCT*_d*_i* @atom:*_b*_aCY*_d*_i*
+  }
+}
+```
+
+```python
+generate(system, "pvcp", [polymer], force_field="oplsaa",
+         extra_parameters=["ct_ct_cy.lt"])
+# or BoxPacker(..., extra_parameters=["ct_ct_cy.lt"]).pack(units)
+```
+
+The numbers above are placeholders (the CT-CT-CT values): take the parameters from the literature or fit them. Copy the rule format of the force field's own file in `AutoPoly/extern/moltemplate/force_fields/` (bonds: `bond_coeff` and `"Data Bonds By Type"`; dihedrals: `dihedral_coeff` and `"Data Dihedrals By Type"`). AutoPoly copies each file into the moltemplate directory and imports it right after the force field, so its rules also take precedence over the force field's for the same atom types (moltemplate uses the last matching rule).
 
 ## Choosing: a decision tree
 

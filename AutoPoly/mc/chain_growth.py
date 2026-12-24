@@ -23,8 +23,11 @@ the direction of the bond cut at the "[*]" -- GeometryBuilder fills them
 from geometry.json) are joined chemically: the new monomer's left atom sits
 one covalent bond length along the previous monomer's right open valence,
 its own left open valence points back along that bond, and only the
-torsion about the junction bond is free (sampled uniformly by the MC,
-trans-first by grow_chain_deterministic).  Both junction atoms then keep
+torsion about the junction bond is free: drawn from the junction's torsion
+distribution by the MC (mc.junction_torsions: trans amides and esters,
+rotational-isomeric states at sp3-sp3 junctions, uniform otherwise; all
+uniform without distributions), most likely first by
+grow_chain_deterministic.  Both junction atoms then keep
 their embedded (tetrahedral/trigonal) bond angles.  Every trial is also
 checked atom by atom against the chain's earlier atoms.  Templates without
 junction data (e.g. parsed from legacy .lt files) keep the original
@@ -41,6 +44,7 @@ import re
 import logging
 
 from .collision import CollisionDetector
+from .junction_torsions import JunctionTorsion
 
 # Set up module logger
 logger = logging.getLogger(__name__)
@@ -101,6 +105,11 @@ class MonomerTemplate:
     right_index: Optional[int] = None
     left_valence: Optional[np.ndarray] = None
     right_valence: Optional[np.ndarray] = None
+    #: Derived data (junction sites, backbone neighbours, coordinates,
+    #: radii) computed once: chain growth asks for them in every junction
+    #: trial.  A template is not changed after it is built.
+    _cache: Dict[Any, Any] = field(default_factory=dict, init=False,
+                                   repr=False, compare=False)
 
     def __post_init__(self):
         """Calculate bond vector if both connection points exist."""
@@ -112,6 +121,12 @@ class MonomerTemplate:
         (connection atom index, unit open-valence vector) of one side, or
         None when the template has no junction data for that side.
         """
+        key = ("site", side)
+        if key not in self._cache:
+            self._cache[key] = self._junction_site(side)
+        return self._cache[key]
+
+    def _junction_site(self, side: str) -> Optional[Tuple[int, np.ndarray]]:
         index = self.left_index if side == "left" else self.right_index
         valence = self.left_valence if side == "left" else self.right_valence
         if index is None or valence is None or self.bonds is None:
@@ -120,7 +135,9 @@ class MonomerTemplate:
         norm = np.linalg.norm(v)
         if norm < 1e-8:
             return None
-        return int(index), v / norm
+        v = v / norm
+        v.flags.writeable = False
+        return int(index), v
 
     def neighbors(self, index: int) -> List[int]:
         """Atoms bonded to ``index`` (requires ``bonds``)."""
@@ -133,6 +150,12 @@ class MonomerTemplate:
         (the torsion reference atom across the junction).  Falls back to the
         lowest-index heavy neighbor, then to any neighbor; None if isolated.
         """
+        key = ("backbone", side)
+        if key not in self._cache:
+            self._cache[key] = self._backbone_neighbor(side)
+        return self._cache[key]
+
+    def _backbone_neighbor(self, side: str) -> Optional[int]:
         start = self.left_index if side == "left" else self.right_index
         goal = self.right_index if side == "left" else self.left_index
         if start is None or self.bonds is None:
@@ -171,8 +194,10 @@ class MonomerTemplate:
         return np.mean(coords, axis=0)
 
     def get_all_coords(self) -> np.ndarray:
-        """Get array of all atom coordinates."""
-        return np.array([a.coords for a in self.atoms])
+        """Get array of all atom coordinates (a copy)."""
+        if "coords" not in self._cache:
+            self._cache["coords"] = np.array([a.coords for a in self.atoms])
+        return self._cache["coords"].copy()
 
 
 @dataclass
@@ -555,6 +580,10 @@ JUNCTION_TRIALS_PER_VISIT = 200
 #: Backtrack budget of junction MC growth, per monomer of the chain.
 MAX_BACKTRACKS_PER_MONOMER = 10
 
+#: Trials for the next monomer that a placement must leave room for
+#: (look-ahead of growth with conformer alternatives).
+LOOKAHEAD_TRIALS = 100
+
 #: Junction torsions (deg) tried in order by deterministic placement:
 #: trans first, then the gauche pair, then the remaining staggered/eclipsed
 #: values when the side groups clash, then a 5 deg grid (nearest to trans
@@ -603,23 +632,19 @@ def junction_ready(prev: MonomerTemplate, cur: MonomerTemplate) -> bool:
             and cur.junction_site("left") is not None)
 
 
-def junction_transform(
+def junction_frame(
     prev: MonomerTemplate,
     prev_rotation: np.ndarray,
     prev_translation: np.ndarray,
     cur: MonomerTemplate,
-    torsion: float,
-) -> Tuple[np.ndarray, np.ndarray]:
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, Optional[float], np.ndarray]:
     """
-    Rigid transform (R, t), world = R @ local + t, joining ``cur`` to the
-    placed monomer ``prev`` across one junction bond.
-
-    The left connection atom of ``cur`` is put one covalent bond length
-    along the previous right open valence; ``cur`` is rotated so that its
-    left open valence points back along the junction bond; the remaining
-    spin about the bond is chosen so that the backbone torsion
-    A-B-C-D (A = backbone neighbor of the previous right atom B, D =
-    backbone neighbor of the new left atom C) equals ``torsion`` (radians).
+    The torsion-independent part of junction_transform: (junction bond
+    direction d, position of the new left atom, rotation R0 that points
+    the left open valence of ``cur`` back along d, backbone torsion at
+    zero spin (None without reference atoms), local coordinates of the
+    left atom).  Chain growth computes it once per placement and template
+    and tries many torsions with it.
     """
     right, d_prev = prev.junction_site("right")
     left, v_left = cur.junction_site("left")
@@ -634,15 +659,41 @@ def junction_transform(
     c_pos = b_pos + length * d
 
     R0 = _align_unit_vectors(v_left, -d)
-    spin = torsion
+    base = None
     a_idx = prev.backbone_neighbor("right")
     d_idx = cur.backbone_neighbor("left")
     if a_idx is not None and d_idx is not None:
         a_pos = prev_rotation @ prev_coords[a_idx] + prev_translation
         d0 = R0 @ (coords[d_idx] - coords[left]) + c_pos
-        spin = torsion - dihedral_angle(a_pos, b_pos, c_pos, d0)
+        base = dihedral_angle(a_pos, b_pos, c_pos, d0)
+    return d, c_pos, R0, base, coords[left]
+
+
+def junction_transform(
+    prev: MonomerTemplate,
+    prev_rotation: np.ndarray,
+    prev_translation: np.ndarray,
+    cur: MonomerTemplate,
+    torsion: float,
+    frame: Optional[tuple] = None,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Rigid transform (R, t), world = R @ local + t, joining ``cur`` to the
+    placed monomer ``prev`` across one junction bond.
+
+    The left connection atom of ``cur`` is put one covalent bond length
+    along the previous right open valence; ``cur`` is rotated so that its
+    left open valence points back along the junction bond; the remaining
+    spin about the bond is chosen so that the backbone torsion
+    A-B-C-D (A = backbone neighbor of the previous right atom B, D =
+    backbone neighbor of the new left atom C) equals ``torsion`` (radians).
+    ``frame`` is junction_frame() of the same arguments, if already known.
+    """
+    d, c_pos, R0, base, left_xyz = frame if frame is not None else \
+        junction_frame(prev, prev_rotation, prev_translation, cur)
+    spin = torsion if base is None else torsion - base
     R = rotation_matrix_from_axis_angle(d, spin) @ R0
-    t = c_pos - R @ coords[left]
+    t = c_pos - R @ left_xyz
     return R, t
 
 
@@ -660,13 +711,28 @@ class _ChainAtoms:
         self.contact_scale = float(contact_scale)
         self.coords = np.zeros((0, 3))
         self.radii = np.zeros(0)
+        self.max_radius = 0.0
         self.adjacency: Dict[int, set] = {}
         self.offsets: List[int] = []
 
     @staticmethod
+    def _extent(template: MonomerTemplate) -> float:
+        """Largest distance of an atom of ``template`` from its centroid
+        (the same for every placement of the rigid template)."""
+        if "extent" not in template._cache:
+            local = template.get_all_coords()
+            template._cache["extent"] = float(np.max(np.linalg.norm(
+                local - local.mean(axis=0), axis=1)))
+        return template._cache["extent"]
+
+    @staticmethod
     def _radii(template: MonomerTemplate) -> np.ndarray:
-        return np.array([VDW_RADII.get(a.element, 1.70)
-                         for a in template.atoms])
+        if "radii" not in template._cache:
+            radii = np.array([VDW_RADII.get(a.element, 1.70)
+                              for a in template.atoms])
+            radii.flags.writeable = False
+            template._cache["radii"] = radii
+        return template._cache["radii"]
 
     def add(self, template: MonomerTemplate, world: np.ndarray,
             junction: Optional[Tuple[int, int]] = None) -> None:
@@ -674,7 +740,10 @@ class _ChainAtoms:
         offset = len(self.coords)
         self.offsets.append(offset)
         self.coords = np.vstack([self.coords, world])
-        self.radii = np.concatenate([self.radii, self._radii(template)])
+        radii = self._radii(template)
+        self.radii = np.concatenate([self.radii, radii])
+        if len(radii):
+            self.max_radius = max(self.max_radius, float(radii.max()))
         for i, j in template.bonds or ():
             self.adjacency.setdefault(offset + i, set()).add(offset + j)
             self.adjacency.setdefault(offset + j, set()).add(offset + i)
@@ -688,6 +757,7 @@ class _ChainAtoms:
         offset = self.offsets.pop()
         self.coords = self.coords[:offset]
         self.radii = self.radii[:offset]
+        self.max_radius = float(self.radii.max()) if len(self.radii) else 0.0
         for atom in [a for a in self.adjacency if a >= offset]:
             del self.adjacency[atom]
         for atom, partners in self.adjacency.items():
@@ -706,8 +776,10 @@ class _ChainAtoms:
             return np.inf
         radii = self._radii(template)
         center = world.mean(axis=0)
-        reach = (np.max(np.linalg.norm(world - center, axis=1))
-                 + self.contact_scale * (radii.max() + self.radii.max()))
+        # a margin over the largest atom-atom contact distance: atoms
+        # farther from the centroid cannot touch the candidate
+        reach = (self._extent(template) + 1e-6
+                 + self.contact_scale * (float(radii.max()) + self.max_radius))
         near = np.nonzero(
             np.linalg.norm(self.coords - center, axis=1) <= reach)[0]
         if len(near) == 0:
@@ -717,12 +789,12 @@ class _ChainAtoms:
         limit = self.contact_scale * (radii[:, None] + self.radii[None, near])
         if junction is not None:
             b, c = junction
-            column = {g: k for k, g in enumerate(near)}
             exempt = [(c, g) for g in [b, *self.adjacency.get(b, ())]]
             exempt += [(i, b) for i in template.neighbors(c)]
             for i, g in exempt:
-                if g in column:
-                    limit[i, column[g]] = 0.0
+                k = int(np.searchsorted(near, g))
+                if k < len(near) and near[k] == g:
+                    limit[i, k] = 0.0
         with np.errstate(divide="ignore", invalid="ignore"):
             ratio = np.where(limit > 0, dist / np.where(limit > 0, limit, 1.0),
                              np.inf)
@@ -733,6 +805,7 @@ def grow_chain_deterministic(
     templates: List[MonomerTemplate],
     torsions: Tuple[float, ...] = DETERMINISTIC_TORSIONS,
     contact_scale: float = DEFAULT_CONTACT_SCALE,
+    junction_torsions: Optional[List[Optional[JunctionTorsion]]] = None,
 ) -> List[Tuple[np.ndarray, np.ndarray]]:
     """
     Deterministic chain with chemically sensible junctions.
@@ -741,8 +814,10 @@ def grow_chain_deterministic(
     further monomer is joined with :func:`junction_transform` using the
     first torsion of ``torsions`` (degrees; trans first) whose atoms do not
     overlap the chain grown so far.  If every torsion overlaps, the least
-    overlapping one is used.  Requires junction data on every template
-    (see :func:`junction_ready`).
+    overlapping one is used.  ``junction_torsions`` (per junction, None =
+    free) reorder the torsions of planar junctions: their state and up to
+    30 deg either side first (JunctionTorsion.ordered).  Requires junction
+    data on every template (see :func:`junction_ready`).
 
     Returns:
         Per-monomer (R, t) with world = R @ local + t.
@@ -760,7 +835,11 @@ def grow_chain_deterministic(
         junction = (chain.global_index(k - 1, prev.junction_site("right")[0]),
                     cur.junction_site("left")[0])
         best = None
-        for torsion in torsions:
+        model = (junction_torsions[k - 1]
+                 if junction_torsions is not None
+                 and k - 1 < len(junction_torsions) else None)
+        order = torsions if model is None else model.ordered(torsions)
+        for torsion in order:
             R, t = junction_transform(prev, *transforms[-1], cur,
                                       np.radians(torsion))
             world = cur.get_all_coords() @ R.T + t
@@ -779,6 +858,381 @@ def grow_chain_deterministic(
     return transforms
 
 
+#: Crown heights tried by ring closure, as fractions of the largest one
+#: (half the shortest edge of the ring polygon).
+RING_CROWN_FRACTIONS = (0.0, 0.15, 0.3, 0.45, 0.6, 0.75)
+
+#: Spins of a monomer about its chord tried on the crown.
+RING_SPIN_STEPS = 72
+
+#: Ring energy: weights of the overlap penalty (per A^2 of overlap) and of
+#: the junction bond-length error (per A^2), against the misalignment of
+#: the open valences with the junction bonds (1 - cos, per valence).
+RING_OVERLAP_WEIGHT = 10.0
+RING_BOND_WEIGHT = 10.0
+
+#: Ring relaxation: sweeps over the monomers at most, the energy gain of a
+#: sweep below which it stops, and the spin step (deg) of its trial moves.
+RING_RELAX_SWEEPS = 300
+RING_RELAX_TOL = 1e-4
+RING_SPIN_STEP = 10.0
+
+
+def _crown_vertices(edges: np.ndarray, height: float) -> Optional[np.ndarray]:
+    """
+    Vertices of a closed polygon with the given edge lengths on a crown:
+    a circle about the z axis, even vertices at z = +height, odd ones at
+    z = -height.  None if the edges cannot close (one edge longer than the
+    rest together) or the height is too large.
+    """
+    proj = edges ** 2 - 4.0 * height ** 2
+    if proj.min() <= 1e-6:
+        return None
+    proj = np.sqrt(proj)
+
+    def turn(radius: float) -> float:
+        return float(2.0 * np.arcsin(np.minimum(1.0, proj / (2.0 * radius))).sum())
+
+    lo = float(proj.max()) / 2.0
+    if turn(lo) < 2.0 * np.pi:
+        return None
+    hi = 2.0 * lo
+    while turn(hi) > 2.0 * np.pi:
+        hi *= 2.0
+    for _ in range(100):
+        mid = 0.5 * (lo + hi)
+        if turn(mid) > 2.0 * np.pi:
+            lo = mid
+        else:
+            hi = mid
+    radius = 0.5 * (lo + hi)
+    steps = 2.0 * np.arcsin(np.minimum(1.0, proj / (2.0 * radius)))
+    theta = np.concatenate([[0.0], np.cumsum(steps)[:-1]])
+    z = np.where(np.arange(len(edges)) % 2 == 0, height, -height)
+    return np.column_stack([radius * np.cos(theta), radius * np.sin(theta), z])
+
+
+def _kabsch(P: np.ndarray, Q: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """Rigid (R, t) with R @ P[i] + t closest to Q[i] (least squares)."""
+    pc, qc = P.mean(axis=0), Q.mean(axis=0)
+    U, _, Vt = np.linalg.svd((P - pc).T @ (Q - qc))
+    D = np.diag([1.0, 1.0, np.sign(np.linalg.det(Vt.T @ U.T))])
+    R = Vt.T @ D @ U.T
+    return R, qc - R @ pc
+
+
+def _rotation_fraction(R: np.ndarray, fraction: float) -> np.ndarray:
+    """The rotation by ``fraction`` of the angle of R about its axis."""
+    w = np.sqrt(max(0.0, 1.0 + np.trace(R))) / 2.0
+    if w > 1e-6:
+        v = np.array([R[2, 1] - R[1, 2], R[0, 2] - R[2, 0],
+                      R[1, 0] - R[0, 1]]) / (4.0 * w)
+    else:   # half turn: the axis is the eigenvector of eigenvalue 1
+        vals, vecs = np.linalg.eigh(R + R.T)
+        v = vecs[:, int(np.argmax(vals))]
+    norm = float(np.linalg.norm(v))
+    if norm < 1e-12:
+        return np.eye(3)
+    angle = 2.0 * np.arctan2(norm, w)
+    return rotation_matrix_from_axis_angle(v / norm, fraction * angle)
+
+
+class _Ring:
+    """
+    Monomers being closed into a ring: per-monomer poses (R, t) and the
+    ring energy of :func:`ring_transforms`.  Junction k joins the right
+    atom of monomer k to the left atom of monomer k + 1 (mod n).
+    """
+
+    def __init__(self, templates: List[MonomerTemplate],
+                 contact_scale: float) -> None:
+        self.templates = templates
+        self.n = n = len(templates)
+        self.contact_scale = contact_scale
+        self.coords = [tpl.get_all_coords() for tpl in templates]
+        self.radii = [_ChainAtoms._radii(tpl) for tpl in templates]
+        self.left = [tpl.junction_site("left") for tpl in templates]
+        self.right = [tpl.junction_site("right") for tpl in templates]
+        self.bond = [junction_bond_length(
+            templates[k].atoms[self.right[k][0]].element,
+            templates[(k + 1) % n].atoms[self.left[(k + 1) % n][0]].element)
+            for k in range(n)]
+        # Atom pairs within two bonds across a junction (exempt from the
+        # overlap penalty), keyed by (monomer, monomer).
+        self.exempt: Dict[Tuple[int, int], set] = {}
+        for k in range(n):
+            nxt = (k + 1) % n
+            b, c = self.right[k][0], self.left[nxt][0]
+            pairs = {(b, c)}
+            pairs |= {(b, x) for x in templates[nxt].neighbors(c)}
+            pairs |= {(x, c) for x in templates[k].neighbors(b)}
+            self.exempt.setdefault((k, nxt), set()).update(pairs)
+            self.exempt.setdefault((nxt, k), set()).update(
+                (j, i) for i, j in pairs)
+        self.extent = np.array([float(np.linalg.norm(c - c.mean(axis=0),
+                                                     axis=1).max())
+                                for c in self.coords])
+        self.reach = 2.0 * contact_scale * max(VDW_RADII.values())
+        self.poses: List[Tuple[np.ndarray, np.ndarray]] = []
+        self.worlds: List[np.ndarray] = []
+
+    def set_poses(self, poses: List[Tuple[np.ndarray, np.ndarray]]) -> None:
+        self.poses = [(R.copy(), t.copy()) for R, t in poses]
+        self.worlds = [c @ R.T + t for c, (R, t) in zip(self.coords, poses)]
+
+    def partners(self, mids: np.ndarray,
+                 extent: np.ndarray) -> List[List[int]]:
+        """Per monomer, the others whose atoms can come within contact
+        (atoms within ``extent`` of the points ``mids``)."""
+        gap = np.linalg.norm(mids[:, None] - mids[None], axis=-1)
+        touch = gap < extent[:, None] + extent[None] + self.reach
+        np.fill_diagonal(touch, False)
+        return [np.nonzero(row)[0].tolist() for row in touch]
+
+    def context(self, k: int, partners: List[int]) -> tuple:
+        """Atoms of the ``partners`` of monomer k as placed now: coordinates
+        and contact limits with k's atoms (zero for exempt pairs); None
+        without partners."""
+        if not partners:
+            return None
+        xyz = np.vstack([self.worlds[j] for j in partners])
+        radii = np.concatenate([self.radii[j] for j in partners])
+        limit = self.contact_scale * (self.radii[k][:, None] + radii[None, :])
+        rows, cols, offset = [], [], 0
+        for j in partners:
+            for a, b in self.exempt.get((k, j), ()):
+                rows.append(a)
+                cols.append(offset + b)
+            offset += len(self.worlds[j])
+        limit[rows, cols] = 0.0
+        return xyz, limit
+
+    @staticmethod
+    def overlap(worlds: np.ndarray, ctx: Optional[tuple]) -> np.ndarray:
+        """Overlap penalty (A^2) of trial atoms (T, m, 3) with a context."""
+        if ctx is None:
+            return np.zeros(len(worlds))
+        xyz, limit = ctx
+        d2 = ((worlds ** 2).sum(axis=-1)[:, :, None] - 2.0 * worlds @ xyz.T
+              + (xyz ** 2).sum(axis=-1)[None, None])
+        short = limit - np.sqrt(np.maximum(d2, 0.0))
+        return (np.maximum(short, 0.0) ** 2).sum(axis=(1, 2))
+
+    @staticmethod
+    def _junction(b_pos, v_b, c_pos, v_c, length) -> np.ndarray:
+        """Junction energy (batched over the leading axis)."""
+        d = c_pos - b_pos
+        dist = np.linalg.norm(d, axis=-1)
+        u = d / np.maximum(dist, 1e-9)[..., None]
+        return (RING_BOND_WEIGHT * (dist - length) ** 2
+                + (1.0 - (v_b * u).sum(axis=-1)) + (1.0 + (v_c * u).sum(axis=-1)))
+
+    def energies(self, k: int, Rs: np.ndarray, worlds: np.ndarray,
+                 ctx: Optional[tuple]) -> np.ndarray:
+        """Energy of monomer k at trial poses Rs (T, 3, 3) with atoms
+        ``worlds`` (T, m, 3): its two junctions and its overlaps."""
+        prv, nxt = (k - 1) % self.n, (k + 1) % self.n
+        (b, v_b), (c, v_c) = self.right[prv], self.left[k]
+        e = self._junction(self.worlds[prv][b], self.poses[prv][0] @ v_b,
+                           worlds[:, c], Rs @ v_c, self.bond[prv])
+        (b, v_b), (c, v_c) = self.right[k], self.left[nxt]
+        e = e + self._junction(worlds[:, b], Rs @ v_b, self.worlds[nxt][c],
+                               self.poses[nxt][0] @ v_c, self.bond[k])
+        return e + RING_OVERLAP_WEIGHT * self.overlap(worlds, ctx)
+
+    def crown(self, edges: np.ndarray, height: float
+              ) -> Optional[Tuple[float, List[Tuple[np.ndarray, np.ndarray]]]]:
+        """
+        (score, poses) of the monomers on the crown of ``height``: chords
+        on the polygon, each spin pointing the open valences along the
+        junction bonds without overlaps (higher score = better).
+        """
+        verts = _crown_vertices(edges, height)
+        if verts is None:
+            return None
+        n = self.n
+        spins = 2.0 * np.pi * np.arange(RING_SPIN_STEPS) / RING_SPIN_STEPS
+        frames, align = [], []
+        for k in range(n):
+            (left, v_left), (right, v_right) = self.left[k], self.right[k]
+            xyz = self.coords[k]
+            p_left, p_right = verts[2 * k], verts[2 * k + 1]
+            axis = (p_right - p_left) / edges[2 * k]
+            base = _align_unit_vectors((xyz[right] - xyz[left]) / edges[2 * k],
+                                       axis)
+            rots = np.array([rotation_matrix_from_axis_angle(axis, s)
+                             for s in spins]) @ base
+            w_left = verts[2 * k - 1] - p_left
+            w_right = verts[(2 * k + 2) % (2 * n)] - p_right
+            align.append(rots @ v_left @ (w_left / np.linalg.norm(w_left))
+                         + rots @ v_right @ (w_right / np.linalg.norm(w_right)))
+            trans = p_left - rots @ xyz[left]
+            frames.append((rots, trans,
+                           np.einsum("sij,mj->smi", rots, xyz) + trans[:, None]))
+        choice = [int(np.argmax(a)) for a in align]
+        self.worlds = [f[2][c] for f, c in zip(frames, choice)]
+        # Atom distances from the chord midpoint do not change with spin.
+        extent = np.array([float(np.linalg.norm(
+            xyz - 0.5 * (xyz[l] + xyz[r]), axis=1).max())
+            for xyz, (l, _), (r, _) in zip(self.coords, self.left, self.right)])
+        partners = self.partners(0.5 * (verts[0::2] + verts[1::2]), extent)
+        for _ in range(3):
+            changed = False
+            for k in range(n):
+                score = align[k] - RING_OVERLAP_WEIGHT * self.overlap(
+                    frames[k][2], self.context(k, partners[k]))
+                pick = int(np.argmax(score))
+                if pick != choice[k]:
+                    choice[k], changed = pick, True
+                    self.worlds[k] = frames[k][2][pick]
+            if not changed:
+                break
+        total = sum(float(align[k][choice[k]]) for k in range(n))
+        for k in range(n):
+            # every overlapping pair is counted from both sides
+            total -= 0.5 * RING_OVERLAP_WEIGHT * float(self.overlap(
+                self.worlds[k][None], self.context(k, partners[k]))[0])
+        return total, [(f[0][c], f[1][c]) for f, c in zip(frames, choice)]
+
+    def _moved(self, k: int, x: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """Pose of monomer k turned by x[:3] / extent (rad, about its
+        centroid) and shifted by x[3:] (A)."""
+        R0, t0 = self.poses[k]
+        pivot = self.worlds[k].mean(axis=0)
+        w = x[:3] / max(self.extent[k], 1.0)
+        angle = float(np.linalg.norm(w))
+        turn = (np.eye(3) if angle < 1e-12
+                else rotation_matrix_from_axis_angle(w / angle, angle))
+        return turn @ R0, turn @ (t0 - pivot) + pivot + x[3:]
+
+    def _evaluate(self, k: int, poses: List[Tuple[np.ndarray, np.ndarray]],
+                  ctx: Optional[tuple]) -> Tuple[np.ndarray, np.ndarray,
+                                                 np.ndarray]:
+        Rs = np.array([R for R, _ in poses])
+        ts = np.array([t for _, t in poses])
+        worlds = np.einsum("tij,mj->tmi", Rs, self.coords[k]) + ts[:, None]
+        return self.energies(k, Rs, worlds, ctx), Rs, worlds
+
+    def relax(self, sweeps: Optional[int] = None) -> None:
+        """
+        Lower the ring energy monomer by monomer: each monomer tries the
+        pose that puts its connection atoms and open valences where its
+        neighbours' junctions want them (least squares), a quarter and half
+        of the way there, spins of RING_SPIN_STEP about its chord and
+        steepest-descent steps, and keeps the best if it lowers its energy.
+        """
+        n = self.n
+        step = np.radians(RING_SPIN_STEP)
+        h = 1e-4
+        for _ in range(RING_RELAX_SWEEPS if sweeps is None else sweeps):
+            partners = self.partners(
+                np.array([w.mean(axis=0) for w in self.worlds]), self.extent)
+            gain = 0.0
+            for k in range(n):
+                ctx = self.context(k, partners[k])
+                prv, nxt = (k - 1) % n, (k + 1) % n
+                (left, v_left), (right, v_right) = self.left[k], self.right[k]
+                b, v_b = self.right[prv]
+                c, v_c = self.left[nxt]
+                xyz = self.coords[k]
+                R0, t0 = self.poses[k]
+                # current energy and finite-difference gradient
+                probes = [(R0, t0)] + [self._moved(k, h * e) for e in np.eye(6)]
+                e_probe = self._evaluate(k, probes, ctx)[0]
+                e0, grad = float(e_probe[0]), (e_probe[1:] - e_probe[0]) / h
+                trials = []
+                norm = float(np.linalg.norm(grad))
+                if norm > 1e-9:
+                    trials += [self._moved(k, -a * grad / norm)
+                               for a in (0.2, 0.05, 0.0125)]
+                b_pos = self.worlds[prv][b]
+                c_pos = self.worlds[nxt][c]
+                P = np.array([xyz[left], xyz[left] + self.bond[prv] * v_left,
+                              xyz[right], xyz[right] + self.bond[k] * v_right])
+                Q = np.array([b_pos + self.bond[prv] * (self.poses[prv][0] @ v_b),
+                              b_pos,
+                              c_pos + self.bond[k] * (self.poses[nxt][0] @ v_c),
+                              c_pos])
+                R1, t1 = _kabsch(P, Q)
+                pc = P.mean(axis=0)
+                c0, c1 = R0 @ pc + t0, R1 @ pc + t1
+                for f in (1.0, 0.5, 0.25):
+                    R = _rotation_fraction(R1 @ R0.T, f) @ R0
+                    trials.append((R, c0 + f * (c1 - c0) - R @ pc))
+                axis = self.worlds[k][right] - self.worlds[k][left]
+                axis = axis / np.linalg.norm(axis)
+                pivot = self.worlds[k][left]
+                for s in (step, -step):
+                    spin = rotation_matrix_from_axis_angle(axis, s)
+                    trials.append((spin @ R0, spin @ (t0 - pivot) + pivot))
+                energy, Rs, worlds = self._evaluate(k, trials, ctx)
+                pick = int(np.argmin(energy))
+                if energy[pick] < e0 - 1e-9:
+                    gain += e0 - float(energy[pick])
+                    self.poses[k] = (Rs[pick], trials[pick][1])
+                    self.worlds[k] = worlds[pick]
+            if gain < RING_RELAX_TOL:
+                break
+
+
+def ring_transforms(
+    templates: List[MonomerTemplate],
+    contact_scale: float = DEFAULT_CONTACT_SCALE,
+) -> Optional[List[Tuple[np.ndarray, np.ndarray]]]:
+    """
+    Close ``templates`` (in ring order) into a ring with chemically sensible
+    junctions, the closing one included.
+
+    Start: the connection atoms are the vertices of a polygon whose edges
+    alternate between each monomer's chord (left to right connection atom)
+    and the junction bonds at their covalent lengths.  The polygon lies on a
+    crown, a circle about the z axis with left atoms at z = +h and right
+    atoms at z = -h, whose radius closes it.  Each monomer's spin about its
+    chord points its open valences along the junction bonds as closely as
+    the polygon allows while keeping its atoms clear of the others (pairs
+    within two bonds across a junction exempt, others at least
+    ``contact_scale`` times their van der Waals contact distance apart).
+    The best crown of RING_CROWN_FRACTIONS is kept.
+
+    A polygon cannot match every monomer's own geometry (monomers whose
+    chord is one bond, as in polyethylene, keep valences 50 deg off), so
+    the ring is then relaxed: monomer by monomer, poses that lower the ring
+    energy (open-valence misalignment, junction bond-length error, overlaps)
+    are kept.  Polyethylene rings of six or more monomers close with
+    junction angles of 106-116 deg; bulky monomers and smaller rings keep
+    some junctions strained.
+
+    Returns per-monomer (R, t) with world = R @ local + t, or None when a
+    template lacks junction data or the chords cannot close (one longer
+    than all other edges together).
+    """
+    n = len(templates)
+    if n < 2:
+        return None
+    for tpl in templates:
+        if tpl.junction_site("left") is None or tpl.junction_site("right") is None:
+            return None
+    ring = _Ring(templates, contact_scale)
+    edges = []
+    for k in range(n):
+        chord = float(np.linalg.norm(ring.coords[k][ring.right[k][0]]
+                                     - ring.coords[k][ring.left[k][0]]))
+        if chord < 1e-3:
+            return None
+        edges += [chord, ring.bond[k]]
+    edges = np.array(edges)
+    best = None
+    for fraction in RING_CROWN_FRACTIONS:
+        found = ring.crown(edges, fraction * float(edges.min()) / 2.0)
+        if found is not None and (best is None or found[0] > best[0] + 1e-9):
+            best = found
+    if best is None:
+        return None
+    ring.set_poses(best[1])
+    ring.relax()
+    return ring.poses
+
+
 class ChainGrowthMC:
     """
     Self-Avoiding Random Walk chain growth using Monte Carlo.
@@ -794,7 +1248,8 @@ class ChainGrowthMC:
           docstring); otherwise by aligning its connection axis to a cone
           around the previous one (legacy)
        b. Sample the junction torsion (and, legacy, the deflection angle)
-       c. Check for collisions (monomer spheres; atoms with junction data)
+       c. Check for collisions (atoms with junction data, else monomer
+          spheres)
        d. Accept if no collision, retry otherwise
 
     Attributes:
@@ -860,6 +1315,11 @@ class ChainGrowthMC:
         self.contact_scale = contact_scale
         self.templates: Dict[str, MonomerTemplate] = {}
         self._chain_atoms: Optional[_ChainAtoms] = None
+        # torsion distribution per junction of the chain being grown
+        self._junction_torsions: Optional[List[Optional[JunctionTorsion]]] = None
+        # growth budgets (module defaults; lowered for quick test chains)
+        self.lookahead_trials = LOOKAHEAD_TRIALS
+        self.max_backtracks_per_monomer = MAX_BACKTRACKS_PER_MONOMER
 
     def load_monomer_template(self, lt_file: str) -> MonomerTemplate:
         """
@@ -1070,7 +1530,10 @@ class ChainGrowthMC:
         self,
         templates: List[MonomerTemplate],
         chain_id: int = 0,
-        start_position: Optional[np.ndarray] = None
+        start_position: Optional[np.ndarray] = None,
+        alternatives: Optional[List[Optional[
+            Tuple[List[MonomerTemplate], List[float]]]]] = None,
+        junction_torsions: Optional[List[Optional[JunctionTorsion]]] = None,
     ) -> List[MonomerPlacement]:
         """
         Build a polymer chain from pre-built monomer templates.
@@ -1084,6 +1547,22 @@ class ChainGrowthMC:
             templates: MonomerTemplate for each monomer in sequence
             chain_id: Unique identifier for this chain
             start_position: Starting position (default: origin)
+            alternatives: Optional, per position, None or (templates,
+                weights): conformations of that position's monomer (same
+                atoms in the same order).  Every placement trial there
+                draws one of them with these probabilities, together with
+                its junction torsion; the placement records the template
+                drawn.  Positions without alternatives use ``templates``.
+                With alternatives, a junction placement is accepted only
+                if the next monomer then fits in one of LOOKAHEAD_TRIALS
+                trials: the first trial that fits favours conformations
+                with wide torsion windows, and in crowded chains (PMMA)
+                those were dead ends for the next monomer.
+            junction_torsions: Optional torsion distribution of each
+                junction (junction k joins monomers k and k+1; None or
+                missing = uniform), used by every torsion trial and the
+                look-ahead.  The reference atoms of the torsion are the
+                templates' backbone neighbours (see junction_transform).
 
         Returns:
             List of MonomerPlacement objects for each placed monomer
@@ -1097,25 +1576,35 @@ class ChainGrowthMC:
         placements = []
         # atom-level bookkeeping of this chain (templates with junction data)
         self._chain_atoms = _ChainAtoms(self.contact_scale)
-        backtracks_left = MAX_BACKTRACKS_PER_MONOMER * len(templates)
+        self._junction_torsions = junction_torsions
+        backtracks_left = self.max_backtracks_per_monomer * len(templates)
 
         i = 0
         while i < len(templates):
             template = templates[i]
+            choices = alternatives[i] if alternatives is not None else None
             monomer_radius = self._estimate_monomer_radius(template)
 
             placement = None
 
             if i == 0:
                 # First monomer: random orientation at start position
+                if choices is not None:
+                    template = choices[0][self._draw(choices[1])]
+                    monomer_radius = self._estimate_monomer_radius(template)
                 placement = self._place_first_monomer(
                     template, start_position, chain_id, monomer_radius
                 )
             else:
                 # Subsequent monomers: align to previous
                 prev_placement = placements[-1]
+                ahead = None
+                if alternatives is not None and i + 1 < len(templates):
+                    ahead = (alternatives[i + 1]
+                             or ([templates[i + 1]], [1.0]))
                 placement = self._place_subsequent_monomer(
-                    template, prev_placement, i, chain_id, monomer_radius
+                    template, prev_placement, i, chain_id, monomer_radius,
+                    choices=choices, ahead=ahead,
                 )
 
             if placement is None:
@@ -1194,18 +1683,32 @@ class ChainGrowthMC:
 
         return None
 
+    def _draw(self, weights: List[float]) -> int:
+        """Index drawn with probabilities proportional to ``weights``."""
+        cumulative = np.cumsum(weights)
+        u = self.rng.uniform(0, cumulative[-1])
+        return min(int(np.searchsorted(cumulative, u, side="right")),
+                   len(weights) - 1)
+
     def _place_subsequent_monomer(
         self,
         template: MonomerTemplate,
         prev_placement: MonomerPlacement,
         monomer_index: int,
         chain_id: int,
-        radius: float
+        radius: float,
+        choices: Optional[Tuple[List[MonomerTemplate], List[float]]] = None,
+        ahead: Optional[Tuple[List[MonomerTemplate], List[float]]] = None,
     ) -> Optional[MonomerPlacement]:
-        """Place a subsequent monomer aligned to the previous one."""
+        """
+        Place a subsequent monomer aligned to the previous one (``choices``:
+        conformations drawn per trial; ``ahead``: those of the next
+        monomer, which must still fit; junction growth only).
+        """
         if junction_ready(prev_placement.template, template):
             return self._place_junction_monomer(
-                template, prev_placement, monomer_index, chain_id, radius
+                template, prev_placement, monomer_index, chain_id, radius,
+                choices=choices, ahead=ahead,
             )
 
         if prev_placement.world_right_conn is None:
@@ -1309,15 +1812,75 @@ class ChainGrowthMC:
         )
         return None
 
-    def _neighbor_exclusions(self, monomer_index: int, chain_id: int) -> set:
-        """Monomer-sphere IDs exempt from the intra-chain sphere test."""
-        exclude_ids = {chain_id * 10000 + monomer_index}
-        for offset in range(-self.intrachain_exclude_neighbors,
-                            self.intrachain_exclude_neighbors + 1):
-            neighbor_idx = monomer_index + offset
-            if 0 <= neighbor_idx < monomer_index:
-                exclude_ids.add(chain_id * 10000 + neighbor_idx)
-        return exclude_ids
+    def _junction_fit(self, prev: MonomerTemplate, prev_rotation: np.ndarray,
+                      prev_translation: np.ndarray, template: MonomerTemplate,
+                      coords: np.ndarray, radius: float, torsion: float,
+                      junction: Tuple[int, int], frames: Optional[dict] = None):
+        """
+        (R, t, world coordinates, center) of ``template`` joined to ``prev``
+        at ``torsion`` if it passes the bounds and atom-level overlap
+        tests, else None.
+
+        The monomer-sphere test of the legacy placement is not applied:
+        the atom-level test is exact, and spheres around whole repeat units
+        (about 10 A in radius for a polyurethane unit) kept monomers three
+        apart from approaching even where no atoms overlap, which made
+        chains of long or bulky units too stiff.  ``frames`` caches the
+        junction_frame() of each template for one placement of ``prev``.
+        """
+        frame = None
+        if frames is not None:
+            frame = frames.get(id(template))
+            if frame is None:
+                frame = frames[id(template)] = junction_frame(
+                    prev, prev_rotation, prev_translation, template)
+        R, translation = junction_transform(
+            prev, prev_rotation, prev_translation, template, torsion, frame)
+        world_coords = self._transform_coords(coords, R, translation)
+        monomer_center = np.mean(world_coords, axis=0)
+        if not self.collision_detector.check_bounds(monomer_center, radius):
+            return None
+        if self._chain_atoms.worst_overlap(template, world_coords,
+                                           junction) < 1.0:
+            return None
+        return R, translation, world_coords, monomer_center
+
+    def _sample_torsion(self, junction: int) -> float:
+        """Torsion (radians) of junction ``junction`` (uniform if free)."""
+        models = self._junction_torsions
+        if models is None or junction >= len(models) \
+                or models[junction] is None:
+            return float(self.rng.uniform(0, 2 * np.pi))
+        return models[junction].sample(self.rng)
+
+    def _options(self, choices) -> List[Tuple[MonomerTemplate, np.ndarray, float]]:
+        """(template, local coordinates, sphere radius) per alternative."""
+        return [(t, t.get_all_coords(), self._estimate_monomer_radius(t))
+                for t in choices[0]]
+
+    def _leaves_room(self, template: MonomerTemplate, R: np.ndarray,
+                     translation: np.ndarray, monomer_index: int,
+                     chain_id: int, ahead) -> bool:
+        """
+        Whether the next monomer (one of ``ahead``) fits after ``template``
+        has been placed at (R, translation) -- the placement must already
+        be added to the chain atoms and the collision detector.
+        """
+        options = self._options(ahead)
+        if not junction_ready(template, options[0][0]):
+            return True
+        junction = (self._chain_atoms.offsets[-1]
+                    + template.junction_site("right")[0],
+                    options[0][0].junction_site("left")[0])
+        frames: dict = {}
+        for _ in range(self.lookahead_trials):
+            nxt, coords, radius = options[self._draw(ahead[1])]
+            torsion = self._sample_torsion(monomer_index)
+            if self._junction_fit(template, R, translation, nxt, coords,
+                                  radius, torsion, junction,
+                                  frames) is not None:
+                return True
+        return False
 
     def _place_junction_monomer(
         self,
@@ -1325,13 +1888,16 @@ class ChainGrowthMC:
         prev_placement: MonomerPlacement,
         monomer_index: int,
         chain_id: int,
-        radius: float
+        radius: float,
+        choices: Optional[Tuple[List[MonomerTemplate], List[float]]] = None,
+        ahead: Optional[Tuple[List[MonomerTemplate], List[float]]] = None,
     ) -> Optional[MonomerPlacement]:
         """
         Place a monomer across a chemically oriented junction bond (both
-        templates carry junction data): only the junction torsion is
-        sampled; the trial must pass the bounds, monomer-sphere and
-        atom-level overlap tests.
+        templates carry junction data): the junction torsion is sampled
+        (and, with ``choices``, the conformation of the monomer); the trial
+        must pass the bounds and atom-level overlap tests, and with
+        ``ahead`` leave room for the next monomer.
         """
         prev = prev_placement.template
         chain = self._chain_atoms
@@ -1341,31 +1907,31 @@ class ChainGrowthMC:
         # the previous monomer is the last one added to the chain atoms
         junction = (chain.offsets[-1] + prev.junction_site("right")[0],
                     template.junction_site("left")[0])
-        exclude_ids = self._neighbor_exclusions(monomer_index, chain_id)
         coords = template.get_all_coords()
+        if choices is not None:
+            options = self._options(choices)
         trials = min(self.max_attempts, JUNCTION_TRIALS_PER_VISIT)
+        mon_id = chain_id * 10000 + monomer_index
+        frames: dict = {}
 
         for attempt in range(trials):
-            torsion = self.rng.uniform(0, 2 * np.pi)
-            R, translation = junction_transform(
+            if choices is not None:
+                template, coords, radius = options[self._draw(choices[1])]
+            torsion = self._sample_torsion(monomer_index - 1)
+            fit = self._junction_fit(
                 prev, prev_placement.rotation_matrix, prev_placement.position,
-                template, torsion,
-            )
-            world_coords = self._transform_coords(coords, R, translation)
-            monomer_center = np.mean(world_coords, axis=0)
+                template, coords, radius, torsion, junction, frames)
+            if fit is None:
+                continue
+            R, translation, world_coords, monomer_center = fit
 
-            if not self.collision_detector.check_bounds(monomer_center, radius):
-                continue
-            if self.collision_detector.check_collision(
-                monomer_center, radius, exclude_ids=exclude_ids
-            ):
-                continue
-            if chain.worst_overlap(template, world_coords, junction) < 1.0:
-                continue
-
-            mon_id = chain_id * 10000 + monomer_index
             self.collision_detector.add_monomer(mon_id, monomer_center, radius)
             chain.add(template, world_coords, junction)
+            if ahead is not None and not self._leaves_room(
+                    template, R, translation, monomer_index, chain_id, ahead):
+                chain.pop()
+                self.collision_detector.remove_monomer(mon_id)
+                continue
             logger.debug(
                 f"Chain {chain_id} monomer {monomer_index}: placed after "
                 f"{attempt + 1} attempts, junction torsion = "

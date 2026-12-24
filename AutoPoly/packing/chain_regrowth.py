@@ -10,12 +10,23 @@ When rigid placement fails, the chain is regrown monomer by monomer
 - each monomer is attached with chemically sensible junction geometry:
   the open valence of the previous monomer's right connection atom and of
   this monomer's left connection atom (the direction of the bond removed
-  at the "[*]" connection, estimated as minus the sum of the existing
-  bond unit vectors -- the vacant tetrahedral position for sp3 atoms) are
+  at the "[*]" connection, as recorded by stage 1 from the relaxed capped
+  fragment; for geometry without that record, estimated as minus the sum
+  of the existing bond unit vectors -- the vacant tetrahedral position
+  for sp3 atoms) are
   aligned anti-parallel along the junction bond (stored junction length);
-  the torsion about the junction bond is sampled uniformly and the new
-  monomer may tilt by up to ``max_tilt`` degrees from the ideal alignment
-  (bulky junctions in distorted fragment conformers otherwise dead-end),
+  the torsion about the junction bond is drawn from the junction's torsion
+  distribution (stage 1, see mc.junction_torsions: trans amides and
+  esters, rotational-isomeric states at sp3-sp3 junctions; uniform for
+  free junctions and geometry without distributions), together with the
+  backbone conformer of the monomer where its repeat unit has a library
+  (stage 1, drawn by weight as in chain growth), and the new
+  monomer may tilt from the ideal alignment, pivoting on its left atom
+  (bulky junctions in distorted fragment conformers otherwise dead-end).
+  The tilt first has thermal size (TILT_LEVELS: about the 4 deg spread of
+  a bond angle at room temperature); only a monomer that does not fit
+  with it is retried with wider tilts, up to ``max_tilt`` degrees, which
+  bend the bond angles at its left atom by as much,
 - every trial monomer is tested at the *atom* level: against the shared
   occupancy grid (fillers and other chains, minimum image), against this
   chain's own earlier monomers (minimum image, clearance ``intra``), and
@@ -24,8 +35,9 @@ When rigid placement fails, the chain is regrown monomer by monomer
 - dead ends trigger a bounded backtrack.
 
 The grown conformation is written as a per-instance copy of the typed
-chain class with only the monomer transforms replaced, so stage-2 typing
-(atom types, charges, bonds) is untouched.
+chain class with only the monomer transforms replaced (and the class of a
+monomer that took another backbone conformer: same atoms, types, charges
+and bonds), so stage-2 typing is untouched.
 
 Created on 2026-11-13
 @author: zwu
@@ -39,11 +51,23 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from ..core.exceptions import ValidationError
+from ..mc.chain_growth import dihedral_angle
+from ..mc.junction_torsions import JunctionTorsion
 from ..pipeline.unit_coords import matrix_to_axis_angle, rotation_matrix
 from .collision_geometry import PeriodicVoxelGrid, random_rotation
 
+#: Tilt levels of a regrown monomer, tried in order until one fits: (sigma,
+#: cap) in degrees.  sigma = per-component standard deviation of a
+#: Gaussian tilt (thermal: a C-C-C angle fluctuates by about 4 deg at
+#: 300 K), None = uniform in the cone up to cap.  Levels above the
+#: grower's max_tilt are left out; the last level is max_tilt itself.
+TILT_LEVELS = ((4.0, 12.0), (None, 20.0))
+
 _LINE = re.compile(r"^(\s*monomer\[(\d+)\]\s*=\s*new\s+)(\S+?)"
                    r"(\.rot\([^)]*\))?(\.move\([^)]*\))?\s*$")
+_IMPORT = re.compile(r'^\s*import\s+"([^"]+)\.lt"\s*$')
+#: Backbone conformer / mirror suffix of a monomer class name.
+_CONFORMER_SUFFIX = re.compile(r"(_c\d+)?(_T1)?$")
 
 
 class ChainTemplate:
@@ -55,9 +79,26 @@ class ChainTemplate:
         self.monomers = data["monomers"]
         self.templates = data["templates"]
         self.junctions = [float(x) for x in data["junction_lengths"]]
+        #: torsion distribution per junction (None: all uniform)
+        torsions = data.get("junction_torsions")
+        self.torsions: Optional[List[JunctionTorsion]] = (
+            None if torsions is None
+            else [JunctionTorsion.from_dict(t) for t in torsions])
         self._local = {}
         for name, t in self.templates.items():
             self._local[name] = np.array(t["coords"], dtype=float)
+        #: per position, None or (names, probabilities, conformer indices)
+        #: of the backbone conformers regrowth draws from
+        self.alternatives: List[Optional[Tuple[List[str], np.ndarray,
+                                               List[int]]]] = []
+        for k, a in enumerate(data.get("alternatives")
+                              or [None] * len(self.monomers)):
+            if a is None:
+                self.alternatives.append(None)
+                continue
+            w = np.asarray(a["weights"], dtype=float)
+            self.alternatives.append((list(a["names"]), w / w.sum(),
+                                      [int(i) for i in a["indices"]]))
 
     @staticmethod
     def load(path: Path) -> "ChainTemplate":
@@ -66,8 +107,33 @@ class ChainTemplate:
     def local(self, k: int) -> np.ndarray:
         return self._local[self.monomers[k]]
 
+    def coords(self, name: str) -> np.ndarray:
+        """Local coordinates of template ``name``."""
+        return self._local[name]
+
+    def conformer_choices(self, names: Sequence[str]) -> List[Optional[int]]:
+        """
+        Per monomer, the conformer index of ``names[k]`` where it differs
+        from the chain's own variant, else None.
+        """
+        out: List[Optional[int]] = []
+        for k, name in enumerate(names):
+            alt = self.alternatives[k] if k < len(self.alternatives) else None
+            if name == self.monomers[k] or alt is None:
+                out.append(None)
+            else:
+                out.append(alt[2][alt[0].index(name)])
+        return out
+
     def info(self, k: int) -> Dict:
         return self.templates[self.monomers[k]]
+
+    def torsion(self, j: int) -> Optional[JunctionTorsion]:
+        """Torsion distribution of junction j (monomers j, j+1), if any."""
+        if self.torsions is None or j >= len(self.torsions):
+            return None
+        model = self.torsions[j]
+        return None if model.is_free or model.atoms is None else model
 
     @property
     def n(self) -> int:
@@ -276,16 +342,41 @@ class ObstacleAwareGrower:
         self.trials = trials
         self.max_backtracks = max_backtracks
         self._valence: Dict[Tuple[str, str], np.ndarray] = {}
+        #: Tilt (deg) of each monomer of the last grown chain (0 = ideal
+        #: junction alignment; the first monomer of a free chain has none).
+        self.tilts: List[float] = []
+        #: Template (variant) name of each monomer of the last grown chain:
+        #: the chain's own, or the backbone conformer drawn for it.
+        self.names: List[str] = []
 
-    def _open(self, tpl: ChainTemplate, k: int, side: str) -> np.ndarray:
-        name = tpl.monomers[k]
+    @staticmethod
+    def _tilt_levels(max_tilt: float) -> List[Tuple[Optional[float], float]]:
+        """(sigma, cap) tilt levels (radians) up to max_tilt."""
+        if max_tilt <= 0:
+            return [(None, 0.0)]
+        levels = [(None if sg is None else np.radians(sg), np.radians(cap))
+                  for sg, cap in TILT_LEVELS if np.radians(cap) < max_tilt]
+        return levels + [(None, max_tilt)]
+
+    def _open(self, tpl: ChainTemplate, k: int, side: str,
+              name: Optional[str] = None) -> np.ndarray:
+        name = tpl.monomers[k] if name is None else name
         key = (name, side)
         if key not in self._valence:
-            info = tpl.info(k)
-            junction = tpl.junctions[k - 1] if side == "left" else \
-                tpl.junctions[min(k, len(tpl.junctions) - 1)]
-            self._valence[key] = open_valence(info, info[side], tpl.local(k),
-                                              bond_length=junction)
+            info = tpl.templates[name]
+            stored = (info.get("open_valence") or {}).get(side)
+            if stored is not None:
+                # stage-1 record (relaxed capped fragment, same frame as
+                # the template coordinates): the heuristic below makes the
+                # junction at a one-bond connection atom (ether O,
+                # thioether S) nearly linear
+                v = np.asarray(stored, dtype=float)
+                self._valence[key] = v / np.linalg.norm(v)
+            else:
+                junction = tpl.junctions[k - 1] if side == "left" else \
+                    tpl.junctions[min(k, len(tpl.junctions) - 1)]
+                self._valence[key] = open_valence(
+                    info, info[side], tpl.coords(name), bond_length=junction)
         return self._valence[key]
 
     def _clash_self(self, cand: np.ndarray, placed: List[np.ndarray],
@@ -336,6 +427,8 @@ class ObstacleAwareGrower:
                          for k in range(1, n)]
         transforms: List[Tuple[np.ndarray, np.ndarray]] = []
         placed: List[np.ndarray] = []
+        self.tilts = []
+        self.names = []
         backtracks = 0
         k = 0
         if start is None:
@@ -351,16 +444,35 @@ class ObstacleAwareGrower:
             for _ in range(back):
                 transforms.pop()
                 placed.pop()
+                self.tilts.pop()
+                self.names.pop()
             k -= back
             backtracks += 1
         return transforms
 
     def _place(self, tpl, k, transforms, placed, excl, rng, start) -> bool:
-        """Batch-evaluate ``trials`` placements of monomer k; keep one."""
+        """
+        Batch-evaluate ``trials`` placements of monomer k and keep one;
+        tilted placements only when no placement of the level before fits
+        (see TILT_LEVELS).
+        """
         local = tpl.local(k)
         info = tpl.info(k)
         T = self.trials
         anchor = getattr(self, "_anchor", None)
+        own = [tpl.monomers[k]] * T
+        options = None if (k == 0 and anchor is not None) \
+            else tpl.alternatives[k] if k < len(tpl.alternatives) else None
+        if options is not None:
+            stack = np.stack([tpl.coords(nm) for nm in options[0]])
+
+        def draw():
+            """(local coordinates, template names) of the T candidates."""
+            if options is None:
+                return local, own
+            pick = rng.choice(len(options[0]), size=T, p=options[1])
+            return stack[pick], [options[0][i] for i in pick]
+
         if k == 0 and anchor is not None:
             head, cap = anchor["head"], anchor["cap"]
             d_anchor = np.asarray(anchor["direction"], dtype=float)
@@ -368,15 +480,24 @@ class ObstacleAwareGrower:
             ov = local[cap] - local[head]
             ov /= np.linalg.norm(ov)
             R0 = _align(ov, -d_anchor)
-            Rs = _axis_rotations(d_anchor,
-                                 rng.uniform(0.0, 2.0 * np.pi, T)) @ R0
-            tilt = min(self.max_tilt, np.radians(anchor.get("max_tilt", 15.0)))
-            if tilt > 0:
-                Rs = _tilt_rotations(d_anchor, tilt, T, rng) @ Rs
             target = np.asarray(anchor["position"], dtype=float) + \
                 anchor["length"] * d_anchor
-            ts = target - np.einsum("tij,j->ti", Rs, local[head])
-        elif k == 0:
+            tilt = min(self.max_tilt, np.radians(anchor.get("max_tilt", 15.0)))
+            for level, (sigma, cap_angle) in enumerate(
+                    self._tilt_levels(tilt)):
+                Rs = _axis_rotations(d_anchor,
+                                     rng.uniform(0.0, 2.0 * np.pi, T)) @ R0
+                tilts, theta = _tilt_rotations(d_anchor, cap_angle, T, rng,
+                                               sigma=sigma,
+                                               identity_first=level == 0)
+                Rs = tilts @ Rs
+                ts = target - np.einsum("tij,j->ti", Rs, local[head])
+                if self._keep(local, Rs, ts, theta, k, transforms, placed,
+                              excl, anchor, own):
+                    return True
+            return False
+        if k == 0:
+            cand_local, names = draw()
             Rs = _random_rotations(rng, T)
             if start is not None:
                 points = np.repeat(np.asarray(start)[None, :], T, axis=0)
@@ -385,28 +506,63 @@ class ObstacleAwareGrower:
             else:
                 points = np.array([self.grid.random_free_point(rng)
                                    for _ in range(T)])
-            ts = points - np.einsum("tij,j->ti", Rs, local.mean(axis=0))
-        else:
-            pR, pt = transforms[-1]
-            prev = tpl.info(k - 1)
-            right = pR @ tpl.local(k - 1)[prev["right"]] + pt
-            d_prev = pR @ self._open(tpl, k - 1, "right")
-            d_cur = self._open(tpl, k, "left")
-            # left atom along the previous open valence; this monomer's
-            # open valence points back along the junction; torsion about
-            # the junction bond sampled uniformly
-            R0 = _align(d_cur, -d_prev)
-            spins = _axis_rotations(d_prev,
-                                    rng.uniform(0.0, 2.0 * np.pi, T))
-            Rs = spins @ R0
-            if self.max_tilt > 0:
-                # tilt about random axes perpendicular to the junction
-                # bond, pivoting on the new left atom (applied below)
-                tilts = _tilt_rotations(d_prev, self.max_tilt, T, rng)
-                Rs = tilts @ Rs
-            target = right + tpl.junctions[k - 1] * d_prev
+            centre = (cand_local.mean(axis=-2) if cand_local.ndim == 3
+                      else np.broadcast_to(local.mean(axis=0), (T, 3)))
+            ts = points - np.einsum("tij,tj->ti", Rs, centre)
+            return self._keep(cand_local, Rs, ts, np.zeros(T), k, transforms,
+                              placed, excl, anchor, names)
+        pR, pt = transforms[-1]
+        prev_name = self.names[k - 1]
+        prev = tpl.templates[prev_name]
+        prev_local = tpl.coords(prev_name)
+        right = pR @ prev_local[prev["right"]] + pt
+        d_prev = pR @ self._open(tpl, k - 1, "right", prev_name)
+        # backbone conformers keep the atoms on the left of their rotated
+        # bonds: left atom, left open valence and torsion reference atom
+        # are those of the chain's own variant
+        d_cur = self._open(tpl, k, "left")
+        # left atom along the previous open valence; this monomer's open
+        # valence points back along the junction; torsion about the
+        # junction bond drawn from its distribution (A-B-C-D with the
+        # stored reference atoms A, D; uniform spin if free); tilts about
+        # random axes perpendicular to the junction bond pivot on the new
+        # left atom
+        R0 = _align(d_cur, -d_prev)
+        target = right + tpl.junctions[k - 1] * d_prev
+        model = tpl.torsion(k - 1)
+        base = 0.0
+        if model is not None:
+            a_idx, d_idx = model.atoms
+            a_pos = pR @ prev_local[a_idx] + pt
+            d0 = R0 @ (local[d_idx] - local[info["left"]]) + target
+            base = dihedral_angle(a_pos, right, target, d0)
+        for level, (sigma, cap_angle) in enumerate(
+                self._tilt_levels(self.max_tilt)):
+            cand_local, names = draw()
+            spins = (rng.uniform(0.0, 2.0 * np.pi, T) if model is None
+                     else model.sample_many(rng, T) - base)
+            Rs = _axis_rotations(d_prev, spins) @ R0
+            tilts, theta = _tilt_rotations(d_prev, cap_angle, T, rng,
+                                           sigma=sigma,
+                                           identity_first=level == 0)
+            Rs = tilts @ Rs
             ts = target - np.einsum("tij,j->ti", Rs, local[info["left"]])
-        cands = np.einsum("nj,tij->tni", local, Rs) + ts[:, None, :]
+            if self._keep(cand_local, Rs, ts, theta, k, transforms, placed,
+                          excl, anchor, names):
+                return True
+        return False
+
+    def _keep(self, local, Rs, ts, theta, k, transforms, placed, excl,
+              anchor, names) -> bool:
+        """
+        Keep the first candidate (R, t) that fits; False if none does.
+        ``local``: (n, 3) coordinates, or (T, n, 3) per candidate;
+        ``names``: template name per candidate.
+        """
+        if local.ndim == 3:
+            cands = np.einsum("tnj,tij->tni", local, Rs) + ts[:, None, :]
+        else:
+            cands = np.einsum("nj,tij->tni", local, Rs) + ts[:, None, :]
         active = np.ones(cands.shape[1], dtype=bool)
         if k == 0 and anchor is not None:
             # the cap H is removed at grafting: NaN coordinates take part
@@ -415,7 +571,7 @@ class ObstacleAwareGrower:
             cands[:, anchor["cap"], :] = np.nan
         idx = self.grid.voxel_index(cands[:, active].reshape(-1, 3))
         blocked = self.grid.grid[idx[:, 0], idx[:, 1], idx[:, 2]]
-        ok = ~blocked.reshape(T, -1).any(axis=1)
+        ok = ~blocked.reshape(len(Rs), -1).any(axis=1)
         if anchor is not None:
             # atoms the grid does not see (the own anchor O / Si are
             # excluded from it): 1-3 / 1-4 distances across the new bond
@@ -439,6 +595,8 @@ class ObstacleAwareGrower:
         t = free[int(np.argmax(ok))]
         transforms.append((Rs[t], ts[t]))
         placed.append(cands[t])
+        self.tilts.append(float(np.degrees(theta[t])))
+        self.names.append(names[t])
         return True
 
     def _clash_batch(self, cands: np.ndarray, placed: List[np.ndarray],
@@ -486,10 +644,17 @@ def _axis_rotations(axis: np.ndarray, angles: np.ndarray) -> np.ndarray:
 
 
 def _tilt_rotations(axis: np.ndarray, max_angle: float, n: int,
-                    rng: np.random.Generator) -> np.ndarray:
-    """(n, 3, 3) rotations by angles in [0, max_angle] (uniform in solid
-    angle) about random axes perpendicular to ``axis``; the first is the
-    identity (ideal alignment always tried)."""
+                    rng: np.random.Generator, sigma: Optional[float] = None,
+                    identity_first: bool = True
+                    ) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    (n, 3, 3) rotations about random axes perpendicular to ``axis``, and
+    their angles (n,), in radians.  Angles are uniform in solid angle up
+    to ``max_angle``, or with ``sigma`` the length of a 2D Gaussian tilt
+    vector (sigma per component) capped at ``max_angle``.  With
+    ``identity_first`` the first is the identity (ideal alignment always
+    tried).
+    """
     u = axis / np.linalg.norm(axis)
     ref = np.array([1.0, 0.0, 0.0]) if abs(u[0]) < 0.9 else \
         np.array([0.0, 1.0, 0.0])
@@ -497,8 +662,13 @@ def _tilt_rotations(axis: np.ndarray, max_angle: float, n: int,
     e1 /= np.linalg.norm(e1)
     e2 = np.cross(u, e1)
     phi = rng.uniform(0.0, 2.0 * np.pi, n)
-    theta = np.arccos(rng.uniform(np.cos(max_angle), 1.0, n))
-    theta[0] = 0.0
+    if sigma is None:
+        theta = np.arccos(rng.uniform(np.cos(max_angle), 1.0, n))
+    else:
+        theta = np.minimum(sigma * np.sqrt(-2.0 * np.log(
+            1.0 - rng.random(n))), max_angle)
+    if identity_first:
+        theta[0] = 0.0
     ax = np.cos(phi)[:, None] * e1 + np.sin(phi)[:, None] * e2   # (n, 3)
     K = np.zeros((n, 3, 3))
     K[:, 0, 1], K[:, 0, 2] = -ax[:, 2], ax[:, 1]
@@ -507,7 +677,7 @@ def _tilt_rotations(axis: np.ndarray, max_angle: float, n: int,
     c = np.cos(theta)[:, None, None]
     s_ = np.sin(theta)[:, None, None]
     outer = ax[:, :, None] * ax[:, None, :]
-    return c * np.eye(3) + s_ * K + (1.0 - c) * outer
+    return c * np.eye(3) + s_ * K + (1.0 - c) * outer, theta
 
 
 def _random_rotations(rng: np.random.Generator, n: int) -> np.ndarray:
@@ -527,16 +697,33 @@ def _random_rotations(rng: np.random.Generator, n: int) -> np.ndarray:
     ], axis=1)
 
 
+def conformer_class(class_name: str, index: int) -> str:
+    """
+    Class of backbone conformer ``index`` of the repeat unit whose class
+    (or one of whose conformers' class) is ``class_name``: the stage-2
+    naming "<stem>_c<k>[_T1]", mirror image kept.
+    """
+    mirror = class_name.endswith("_T1")
+    stem = _CONFORMER_SUFFIX.sub("", class_name)
+    return f"{stem}_c{index}" + ("_T1" if mirror else "")
+
+
 def regrown_class_text(src_lt: Path, new_class: str,
-                       transforms: List[Tuple[np.ndarray, np.ndarray]]) -> str:
+                       transforms: List[Tuple[np.ndarray, np.ndarray]],
+                       conformers: Optional[Sequence[Optional[int]]] = None
+                       ) -> str:
     """
     Copy of a typed chain class (poly_N.lt) under a new class name with the
     monomer transforms replaced by ``transforms`` (absolute box frame).
+    ``conformers``: per monomer, None or the backbone conformer index it
+    took instead (its class is used and imported; see conformer_class).
     """
     text = Path(src_lt).read_text().splitlines()
     old_class = Path(src_lt).stem
     out = []
     seen = set()
+    imported = [m.group(1) for m in map(_IMPORT.match, text) if m]
+    extra: List[str] = []
     for line in text:
         m = _LINE.match(line)
         if m:
@@ -547,7 +734,12 @@ def regrown_class_text(src_lt: Path, new_class: str,
                 )
             R, t = transforms[k]
             angle, ax, ay, az = matrix_to_axis_angle(R)
-            line = (f"{m.group(1)}{m.group(3)}"
+            cls = m.group(3)
+            if conformers is not None and conformers[k] is not None:
+                cls = conformer_class(cls, conformers[k])
+                if cls not in imported and cls not in extra:
+                    extra.append(cls)
+            line = (f"{m.group(1)}{cls}"
                     f".rot({angle:.6f},{ax:.6f},{ay:.6f},{az:.6f})"
                     f".move({t[0]:.4f},{t[1]:.4f},{t[2]:.4f})")
             seen.add(k)
@@ -562,4 +754,8 @@ def regrown_class_text(src_lt: Path, new_class: str,
             f"{Path(src_lt).name}: found {len(seen)} monomer lines for "
             f"{len(transforms)} grown monomers"
         )
+    if extra:
+        last = max((i for i, line in enumerate(out) if _IMPORT.match(line)),
+                   default=-1)
+        out[last + 1:last + 1] = [f'import "{c}.lt"' for c in extra]
     return "\n".join(out) + "\n"

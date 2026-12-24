@@ -85,15 +85,21 @@ def _chain_graph(chain, variants):
         conn = variant["connection_atoms"]
         if prev_right is not None:
             junctions.append((prev_right, offset + conn["left"]))
+        else:
+            first_left = offset + conn["left"]
         prev_right = offset + conn["right"]
         offset += len(variant["atoms"])
+    if chain.get("topology") == "ring":
+        junctions.append((prev_right, first_left))
     return elements, np.asarray(coords), bonds + junctions, junctions
 
 
-def _build(tmp_path, sequence, mc, chains=2, tacticity="syndiotactic"):
+def _build(tmp_path, sequence, mc, chains=2, tacticity="syndiotactic",
+           topology="linear"):
     config = GeometryConfig(use_mc_chain_growth=mc, rng_seed=5,
                             conformer_seed=3)
-    poly = Polymer(chain_num=chains, sequence=sequence, tacticity=tacticity)
+    poly = Polymer(chain_num=chains, sequence=sequence, tacticity=tacticity,
+                   topology=topology)
     result = GeometryBuilder(
         System(out=str(tmp_path / "out")), "junction", config
     ).build([poly])
@@ -205,11 +211,13 @@ class TestBuiltChainJunctions:
                 assert length == pytest.approx(
                     junction_bond_length(el[b], el[c]), abs=1e-3)
                 # every angle at a junction atom is near tetrahedral
-                # (all-sp3 backbones), never collinear or folded back
+                # (all-sp3 backbones), never collinear or folded back; a
+                # CH2 between two quaternary carbons opens to about
+                # 122 deg (PMMA)
                 for center, other in ((b, c), (c, b)):
                     for nb in neighbors[center] - {other}:
                         assert 100.0 < _angle(X[nb], X[center], X[other]) \
-                            < 120.0
+                            < 125.0
 
             # no overlapping atoms beyond 1-3 neighbors
             close = set()
@@ -219,6 +227,65 @@ class TestBuiltChainJunctions:
             for i, j in combinations(range(len(X)), 2):
                 if (i, j) not in close:
                     assert np.linalg.norm(X[i] - X[j]) > 1.5, (i, j)
+
+
+# Rings are written like linear chains; every position is built from the
+# middle variant.
+RING_PE = PE
+RING_PS = PS
+RING_PMMA = PMMA
+RING_NYLON6 = (["CC(=O)CCCCCN[*]"] + ["[*]C(=O)CCCCCN[*]"]
+               + ["[*]C(=O)CCCCCNC"])
+
+
+class TestRingClosure:
+    """
+    Rings used to be monomers on a circle of radius offset * n / (2 pi):
+    junction bonds of 2.5-3.5 A, and polystyrene, PMMA and nylon-6 rings
+    with atoms 0.2-0.6 A apart, which stage 3 refused at every size.
+    """
+
+    @pytest.mark.parametrize("sequence", [RING_PE, RING_PS, RING_PMMA,
+                                          RING_NYLON6],
+                             ids=["pe12", "ps8", "pmma8", "nylon6x3"])
+    def test_junctions_close_without_overlaps(self, tmp_path, sequence):
+        from AutoPoly.packing.chain_regrowth import intrachain_contacts
+
+        data = _build(tmp_path, sequence, mc=True, topology="ring")
+        for chain in data["chains"]:
+            el, X, bonds, junctions = _chain_graph(chain, data["variants"])
+            assert len(junctions) == len(sequence)   # closing bond included
+            for b, c in junctions:
+                assert np.linalg.norm(X[c] - X[b]) == pytest.approx(
+                    junction_bond_length(el[b], el[c]), abs=0.15)
+            # stage 3's self-overlap test (1-4 pairs 1.3 A, others 1.2 A)
+            n_bad, closest = intrachain_contacts(X, bonds, 1.2, cutoff14=1.3)
+            assert n_bad == 0, closest
+
+    def test_large_ring_junctions_are_relaxed(self, tmp_path):
+        """Six or more monomers: open valences close to the junction bonds."""
+        data = _build(tmp_path, ["CC[*]"] + ["[*]CC[*]"] * 18 + ["[*]CC"],
+                      mc=True, chains=1, topology="ring")
+        chain = data["chains"][0]
+        el, X, bonds, junctions = _chain_graph(chain, data["variants"])
+        neighbors = {i: set() for i in range(len(X))}
+        for i, j in bonds:
+            neighbors[i].add(j)
+            neighbors[j].add(i)
+        angles = [_angle(X[nb], X[center], X[other])
+                  for b, c in junctions
+                  for center, other in ((b, c), (c, b))
+                  for nb in neighbors[center] - {other}
+                  if el[nb] == "C"]
+        assert 100.0 < min(angles) and max(angles) < 125.0
+        assert np.mean(angles) == pytest.approx(TETRAHEDRAL, abs=5.0)
+
+    def test_ring_closure_is_deterministic(self, tmp_path):
+        a = _build(tmp_path / "a", RING_PS, mc=True, chains=1,
+                   topology="ring")
+        b = _build(tmp_path / "b", RING_PS, mc=True, chains=1,
+                   topology="ring")
+        assert a["chains"] == b["chains"]
 
 
 class TestBuiltChainShape:
@@ -320,14 +387,17 @@ class TestOpenValenceRecord:
         assert ends["first"]["left"] is None
         assert ends["last"]["right"] is None
 
-    @pytest.mark.parametrize("sequence", [PE, PEO, PMMA],
+    @pytest.mark.parametrize("sequence,largest",
+                             [(PE, 116.5), (PEO, 118.0), (PMMA, 125.0)],
                              ids=["pe", "peo", "pmma"])
-    def test_open_valences_from_relaxed_fragments(self, tmp_path, sequence):
+    def test_open_valences_from_relaxed_fragments(self, tmp_path, sequence,
+                                                  largest):
         """
         Every open valence makes a near-tetrahedral angle with each heavy
         neighbour of its (sp3) connection atom.  The capped fragments are
         relaxed with MMFF94: raw ETKDG angles reached 117.7 deg (PE) and
-        124 deg at PEO junctions, varying with the RDKit release.
+        124 deg at PEO junctions, varying with the RDKit release.  The CH2
+        of PMMA, between two quaternary carbons, opens to about 122 deg.
         """
         variants = _build(tmp_path, sequence, mc=False)["variants"]
         angles = []
@@ -344,4 +414,4 @@ class TestOpenValenceRecord:
                             angles.append(_angle(xyz[here] + np.asarray(vec),
                                                  xyz[here], xyz[nb]))
         assert angles
-        assert 105.0 < min(angles) and max(angles) < 116.5, angles
+        assert 105.0 < min(angles) and max(angles) < largest, angles

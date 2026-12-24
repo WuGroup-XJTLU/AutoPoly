@@ -45,9 +45,8 @@ def _run_pipeline(out_dir, models, ff="oplsaa", geom_seed=99, pack_seed=77,
                   strategy="mc_random", box_dims=(40.0, 40.0, 40.0)):
     """Run the three stages with fixed seeds; return the project dir.
 
-    An explicit box is used: whole-sphere MC placement needs room for
-    the chain bounding spheres, which the auto-sized box cannot always
-    provide for multi-chain systems.
+    An explicit box keeps the expected box bounds independent of the
+    auto-sizing.
     """
     system = System(out=str(out_dir))
     geom = GeometryBuilder(

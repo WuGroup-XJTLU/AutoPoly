@@ -17,6 +17,7 @@ Key design decisions:
 """
 
 import os
+import json
 import re
 import pickle
 import logging
@@ -41,6 +42,12 @@ CHARGE_MAP_START = 10000   # Starting map number for Gasteiger charge tracking (
 CAP_H_MAP_START = 20000    # Starting map number for cap H atoms (chain ends)
 TERMINAL_DUMMY_ISOTOPE = 99  # Isotope to mark terminal dummy atoms (chain ends)
 GEOM_MAP_PROP = "geom_map"  # Atom property holding the chain-level map number
+# Atom property of a connection atom (JSON): the chain atom across its cut
+# bond (the neighboring repeat unit's connection atom) as
+# [atomic number, [[atomic number, bond order], ...]] with its other heavy
+# neighbors reached by non-ring bonds (the O of a carbonyl, the methyl and
+# ester C of a PMMA quaternary carbon)
+CAP_PROP = "geom_cap"
 
 # Force field -> RDlt .fdefn SMARTS file (located in extern/rdlt_data/)
 FORCE_FIELD_FDEFN = {
@@ -968,6 +975,20 @@ class ChainBuilder:
 # ChainSplitter - Fragment and extract monomers
 # =============================================================================
 
+def _cap_spec(mol: Chem.Mol, partner: int, conn: int) -> str:
+    """CAP_PROP value of ``conn``, bonded to ``partner`` across a cut bond."""
+    atom = mol.GetAtomWithIdx(partner)
+    extras = []
+    for bond in atom.GetBonds():
+        other = bond.GetOtherAtom(atom)
+        order = {Chem.BondType.SINGLE: 1, Chem.BondType.DOUBLE: 2,
+                 Chem.BondType.TRIPLE: 3}.get(bond.GetBondType())
+        if other.GetIdx() != conn and order and not bond.IsInRing() \
+                and other.GetAtomicNum() > 1:
+            extras.append([other.GetAtomicNum(), order])
+    return json.dumps([atom.GetAtomicNum(), extras])
+
+
 class ChainSplitter:
     """
     Splits polymer chains into monomer fragments.
@@ -1012,6 +1033,7 @@ class ChainSplitter:
 
         # Convert map numbers to bond indices
         bond_indices_to_break = []
+        partner_cap: Dict[int, str] = {}
         for map1, map2 in inter_bond_markers:
             idx1 = AtomMapTracker.find_by_map_num(chain_mol, map1)
             idx2 = AtomMapTracker.find_by_map_num(chain_mol, map2)
@@ -1028,6 +1050,8 @@ class ChainSplitter:
                 )
 
             bond_indices_to_break.append(bond.GetIdx())
+            partner_cap[map1] = _cap_spec(chain_mol, idx2, idx1)
+            partner_cap[map2] = _cap_spec(chain_mol, idx1, idx2)
 
         if self.verbose:
             logger.debug(f"Bond indices to break: {bond_indices_to_break}")
@@ -1062,12 +1086,16 @@ class ChainSplitter:
         # survive the connection-atom renumbering in _process_fragment (which
         # overwrites map numbers with LEFT/RIGHT_CONN_MAP). GeometryBuilder
         # relies on the 'geom_map' property to join force-field types from the
-        # full typed chain back onto individual variant atoms.
+        # full typed chain back onto individual variant atoms.  Connection
+        # atoms also record the element across their cut bond, which the
+        # capped embedding puts in place of the neighboring repeat unit.
         for frag in fragments:
             for atom in frag.GetAtoms():
                 map_num = atom.GetAtomMapNum()
                 if map_num > 0:
                     atom.SetIntProp(GEOM_MAP_PROP, map_num)
+                    if map_num in partner_cap:
+                        atom.SetProp(CAP_PROP, partner_cap[map_num])
 
         # Restore Gasteiger charges to fragments
         if gasteiger_charges_by_map_num:

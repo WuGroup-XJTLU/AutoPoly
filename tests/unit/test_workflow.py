@@ -103,14 +103,21 @@ class TestGenerateWiring:
             "peo",
             strategy="mc_random",
             box_size=None,
-            mc_max_attempts=10000,
-            monomer_density=0.085,
+            mc_max_attempts=None,
+            monomer_density=None,
             rng_seed=None,
             run_moltemplate=True,
             substrate=None,
             subtract=None,
             box_dims=None,
         )
+
+    def test_extra_parameters_forwarded(self, mock_system, stages):
+        generate(mock_system, "peo", [MagicMock()],
+                 extra_parameters=["ct_ct_cy.lt"])
+
+        kwargs = stages["packer_cls"].call_args.kwargs
+        assert kwargs["extra_parameters"] == ["ct_ct_cy.lt"]
 
     def test_geometry_config_forwarded(self, mock_system, stages):
         config = MagicMock()

@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Nanocomposite packing: fillers first, then an obstacle-aware matrix.
+Atom-level packing: fillers first, then an obstacle-aware matrix.
 
-Strategy "nanocomposite_mc" (stage 3; reads only units.json + the per-unit
-class-local coordinate files written by stage 2):
+The engine of the default strategy "mc_random" (alias "nanocomposite_mc";
+stage 3; reads only units.json + the per-unit class-local coordinate files
+written by stage 2).  Without nanoparticle fillers step 2 is skipped and
+the box holds a plain melt or solution.
 
 1. Box: explicit box_dims / box_size win; otherwise a cubic box sized for
    the matrix at ``initial_density`` plus the nominal filler core volume:
-   V_box = M_matrix / rho_init + sum(V_core).  (Atomistic estimate only:
+   V_box = M_matrix / rho_init + sum(V_core), or the larger box of an
+   explicit ``monomer_density`` (monomers/A^3).  (Atomistic estimate only:
    build at modest density, compress/equilibrate in MD.)
 2. Fillers: every instance of every filler unit gets a random position and
    orientation under full 3D periodic boundaries; its atoms must keep
@@ -30,11 +33,14 @@ class-local coordinate files written by stage 2):
 5. An exact minimum-image neighbor search over all atoms verifies every
    clearance before the lt commands are emitted; the achieved minimum
    distances, nominal loading and box are returned in the result report.
+6. Optional carve regions (``subtract``) then remove whole instances by
+   their centroid wrapped into the box (conservative regions: by any atom,
+   wrapped into the box, inside the region).
 
 Created on 2026-11-13
 @author: zwu
 """
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -54,6 +60,7 @@ from .collision_geometry import (
     min_image_contacts,
     random_rotation,
 )
+from .regions import PlacedItem, apply_carve_regions
 
 #: amu / (g/cm^3) -> A^3
 AMU_PER_GCM3_TO_A3 = 1.0 / 0.602214076
@@ -61,6 +68,9 @@ AMU_PER_GCM3_TO_A3 = 1.0 / 0.602214076
 #: chain conformation as self-overlapping (regrown in "auto" mode).
 INTRA_CHECK_CUTOFF = 1.2
 INTRA_CHECK_CUTOFF_14 = 1.3
+#: Largest number of voxels of one collision grid (one byte each): larger
+#: boxes use coarser voxels (still conservative, see PeriodicVoxelGrid).
+MAX_VOXELS = 2 ** 27
 
 
 class PackingError(ValidationError):
@@ -70,7 +80,8 @@ class PackingError(ValidationError):
 @dataclass
 class NanocompositePacking:
     """
-    Configuration of the "nanocomposite_mc" strategy.
+    Configuration of the atom-level strategy ("mc_random", alias
+    "nanocomposite_mc"), with or without nanoparticle fillers.
 
     Attributes:
         initial_density: Matrix mass density (g/cm^3) used to size the box
@@ -89,8 +100,9 @@ class NanocompositePacking:
             (A); smaller because H atoms are small.
         max_initial_overlap: Allowed penetration below the clearances (A);
             0.0 = strict.  The exact final check uses clearance - this.
-        max_attempts: Placement attempts per instance before PackingError
-            ("rigid" mode).
+        max_attempts: Placement attempts per filler, molecule or ring
+            instance, and per chain in "rigid" mode, before PackingError
+            (an explicit generate()/BoxPacker ``mc_max_attempts`` sets it).
         matrix_placement: "auto" (rigid placement, regrow the chain in
             place when that fails), "rigid" (pre-grown conformations
             only), or "regrow" (always regrow polymer chains in the box).
@@ -99,7 +111,8 @@ class NanocompositePacking:
         intra_clearance: Minimum distance between atoms of the same chain
             more than three bonds apart (regrown chains) (A).
         intra14_clearance: Same for 1-4 pairs across a junction (A).
-        voxel_size: Collision-grid resolution (A).
+        voxel_size: Collision-grid resolution (A); boxes that would need
+            more than MAX_VOXELS voxels use coarser ones.
         seed: RNG seed (None = nondeterministic; the BoxPacker rng_seed is
             used when unset).
         packing_failure: Only "raise" (never fall back to overlapping
@@ -164,6 +177,8 @@ class _Body:
     local: np.ndarray            # (n, 3) class-local coordinates
     elements: List[str]
     is_filler: bool
+    role: str = "film"                      # carve-region role
+    order: int = 0                          # position in unit order
     rotation: np.ndarray = field(default_factory=lambda: np.eye(3))
     translation: np.ndarray = field(default_factory=lambda: np.zeros(3))
     check_self_image: bool = False
@@ -171,6 +186,8 @@ class _Body:
     lt_path: Optional[Path] = None          # typed class file (polymers)
     override: Optional[np.ndarray] = None   # regrown world coordinates
     regrown: Optional[list] = None          # regrown monomer transforms
+    tilts: Optional[list] = None            # regrown monomer tilts (deg)
+    conformers: Optional[list] = None       # regrown backbone conformers
     intra_clash: int = 0                    # stage-1 intra-chain contacts
     n_core: Optional[int] = None            # grafted fillers: core atoms
 
@@ -192,48 +209,62 @@ class _Body:
         return f"{self.class_name}__{self.instance}"
 
 
+def _role(unit) -> str:
+    """Carve-region role of a unit ("film" default)."""
+    return getattr(unit, "role", "film") or "film"
+
+
 class NanocompositeMCStrategy(PlacementStrategy):
-    """Filler-first, obstacle-aware atom-level random packing."""
+    """
+    Atom-level random packing: fillers first, then an obstacle-aware
+    matrix (see the module docstring).  Registered as "nanocomposite_mc";
+    the default strategy "mc_random" (RandomMCStrategy) is the same engine.
+    """
 
     name = "nanocomposite_mc"
 
     def place(self, ctx: PackingContext) -> PlacementResult:
         cfg = ctx.nanocomposite or NanocompositePacking()
+        if ctx.mc_max_attempts is not None:
+            cfg = replace(cfg, max_attempts=int(ctx.mc_max_attempts))
         if ctx.substrate is not None:
             raise ValidationError(
-                "Strategy 'nanocomposite_mc' does not combine fillers with a "
-                "substrate yet ('nanocomposite_on_substrate' is a later "
-                "milestone): it would have to respect both the slab region "
-                "and the filler obstacles"
-            )
-        if ctx.subtract:
-            raise ValidationError(
-                "subtract=... is not supported by 'nanocomposite_mc'"
+                f"Strategy '{self.name}' does not place a substrate slab: "
+                "use strategy='on_substrate' for a film on a slab (fillers "
+                "in a film on a slab, 'nanocomposite_on_substrate', are a "
+                "later milestone: the placement would have to respect both "
+                "the slab region and the filler obstacles)"
             )
         units = ctx.units
         bad = [u.id for u in units.units if getattr(u, "kind", None) ==
                "inorganic" and u.role != "filler"]
         if bad:
             raise ValidationError(
-                f"'nanocomposite_mc' places filler units only; got inorganic "
+                f"'{self.name}' places filler units only; got inorganic "
                 f"non-filler unit(s) {bad}"
             )
         seed = cfg.seed if cfg.seed is not None else ctx.rng_seed
         rng = np.random.default_rng(seed)
         build_dir = Path(units.source_dir) if units.source_dir else None
 
-        fillers, matrix = self._bodies(units, build_dir)
+        fillers, matrix = self._bodies(units, build_dir, self.name)
+        if ctx.subtract and fillers:
+            raise ValidationError(
+                "subtract=... is not supported with nanoparticle fillers"
+            )
         lo, lengths, sizing = self._box(ctx, cfg, units)
         self._check_box(fillers, matrix, lengths, cfg)
+        spacing = self._voxel_spacing(lengths, cfg)
 
         # --- 2. fillers -------------------------------------------------
-        gap_grid = PeriodicVoxelGrid(lo, lengths, cfg.voxel_size)
-        soft_grid = None
+        gap_grid = soft_grid = None
+        if fillers:
+            gap_grid = PeriodicVoxelGrid(lo, lengths, spacing)
         if any(not b.core_mask.all() for b in fillers):
             # grafted shells: shell atoms of different fillers keep the
             # polymer clearance (cores keep min_gap via gap_grid)
-            soft_grid = PeriodicVoxelGrid(lo, lengths, cfg.voxel_size)
-        matrix_grid = PeriodicVoxelGrid(lo, lengths, cfg.voxel_size)
+            soft_grid = PeriodicVoxelGrid(lo, lengths, spacing)
+        matrix_grid = PeriodicVoxelGrid(lo, lengths, spacing)
         for k, body in enumerate(fillers):
             self._place_filler(body, k, fillers, gap_grid, lo, lengths,
                                cfg, rng, soft_grid)
@@ -257,22 +288,40 @@ class NanocompositeMCStrategy(PlacementStrategy):
         report = self._verify(fillers, matrix, lengths, cfg)
         report.update(sizing)
         report["config"] = cfg.to_dict()
+        report["voxel_size"] = [round(float(h), 4) for h in matrix_grid.h]
         report["regrown_chains"] = [b.instance for b in matrix if b.regrown]
+        report["regrowth_tilt_deg"] = self._tilt_report(matrix)
         report["intrachain"] = self._verify_intrachain(matrix, lengths, cfg)
-        records = [self._record(b) for b in fillers + matrix]
+        # emitted fillers first, then the matrix in unit order (stable
+        # molecule IDs; placement went largest first)
+        kept = sorted(self._carve(fillers + matrix, ctx.subtract, lo, lengths),
+                      key=lambda b: (not b.is_filler, b.order))
+        if ctx.subtract:
+            ids = {id(b) for b in kept}
+            report["subtract"] = {
+                "removed": [b.instance for b in matrix if id(b) not in ids],
+                "kept": len(kept),
+            }
+        records = [self._record(b) for b in kept]
         extra = {}
-        for b in matrix:
+        for b in kept:
             if b.regrown:
                 from .chain_regrowth import regrown_class_text
                 extra[f"{b.regrown_class}.lt"] = regrown_class_text(
-                    b.lt_path, b.regrown_class, b.regrown)
+                    b.lt_path, b.regrown_class, b.regrown, b.conformers)
+        mins = report["min_distance"]
         logger.info(
-            f"Nanocomposite placement complete: {len(fillers)} filler and "
-            f"{len(matrix)} matrix instances in a "
+            f"Atom-level placement complete: "
+            + (f"{len(fillers)} filler and " if fillers else "")
+            + f"{len(kept) - len(fillers)} matrix instances in a "
             f"{lengths[0]:.2f} x {lengths[1]:.2f} x {lengths[2]:.2f} A box; "
-            f"min filler-filler {report['min_distance']['filler_filler']}, "
-            f"filler-matrix {report['min_distance']['filler_matrix']}, "
-            f"matrix-matrix {report['min_distance']['matrix_matrix']} A"
+            + (f"min filler-filler {mins['filler_filler']}, "
+               f"filler-matrix {mins['filler_matrix']}, " if fillers else "")
+            + f"min matrix-matrix {mins['matrix_matrix']} A"
+            + (f"; {len(report['regrown_chains'])} chain(s) regrown in the "
+               f"box (junction tilt max "
+               f"{report['regrowth_tilt_deg']['max']} deg)"
+               if report["regrowth_tilt_deg"] else "")
         )
         return PlacementResult(records=records, box_bounds=bounds,
                                report=report, extra_lt_files=extra)
@@ -281,10 +330,12 @@ class NanocompositeMCStrategy(PlacementStrategy):
     # Setup
     # ------------------------------------------------------------------
     @staticmethod
-    def _bodies(units, build_dir) -> Tuple[List[_Body], List[_Body]]:
+    def _bodies(units, build_dir,
+                strategy: str = "nanocomposite_mc"
+                ) -> Tuple[List[_Body], List[_Body]]:
         if build_dir is None:
             raise ValidationError(
-                "'nanocomposite_mc' needs the build directory of the units "
+                f"'{strategy}' needs the build directory of the units "
                 "(per-unit coordinate files)"
             )
         fillers: List[_Body] = []
@@ -323,6 +374,7 @@ class NanocompositeMCStrategy(PlacementStrategy):
                     poly_k += 1
                     matrix.append(_Body(u.id, f"polymer_{poly_k}",
                                         u.class_name, xyz, el, False,
+                                        role=_role(u),
                                         chain=chain,
                                         lt_path=build_dir / u.lt_file,
                                         intra_clash=clash))
@@ -330,12 +382,10 @@ class NanocompositeMCStrategy(PlacementStrategy):
                 for _ in range(u.count):
                     mol_k += 1
                     matrix.append(_Body(u.id, f"molecule_{mol_k}",
-                                        u.class_name, xyz, el, False))
-        if not fillers:
-            raise ValidationError(
-                "'nanocomposite_mc' found no filler units; pass a "
-                "Nanoparticle to generate() or use 'mc_random'"
-            )
+                                        u.class_name, xyz, el, False,
+                                        role=_role(u)))
+        for k, body in enumerate(matrix):
+            body.order = k
         # place large instances first (better acceptance)
         matrix.sort(key=lambda b: -len(b.elements))
         return fillers, matrix
@@ -376,8 +426,20 @@ class NanocompositeMCStrategy(PlacementStrategy):
         else:
             side = NanocompositeMCStrategy._auto_side(matrix_mass,
                                                       filler_core, cfg)
-            lengths = [side, side, side]
             how = f"initial_density {cfg.initial_density} g/cm^3"
+            if ctx.monomer_density is not None:
+                # an upper bound on the monomer number density: the larger
+                # box wins (as in the earlier whole-sphere sizing)
+                if not ctx.monomer_density > 0:
+                    raise ValidationError("monomer_density must be > 0")
+                by_count = float((units.total_particle_count()
+                                  / ctx.monomer_density + filler_core)
+                                 ** (1.0 / 3.0))
+                if by_count > side:
+                    side = by_count
+                    how = (f"monomer_density {ctx.monomer_density} "
+                           "monomers/A^3")
+            lengths = [side, side, side]
         lengths = np.array(lengths, dtype=float)
         volume = float(np.prod(lengths))
         matrix_volume = volume - filler_core
@@ -414,6 +476,24 @@ class NanocompositeMCStrategy(PlacementStrategy):
         return float((v_matrix + filler_core) ** (1.0 / 3.0))
 
     @staticmethod
+    def _voxel_spacing(lengths: np.ndarray, cfg) -> float:
+        """
+        Collision-grid spacing: cfg.voxel_size, or the coarser spacing that
+        keeps a grid within MAX_VOXELS voxels (large boxes).
+        """
+        spacing = cfg.voxel_size
+        if np.prod(np.ceil(lengths / spacing)) <= MAX_VOXELS:
+            return spacing
+        coarse = float((np.prod(lengths) / MAX_VOXELS) ** (1.0 / 3.0))
+        while np.prod(np.ceil(lengths / coarse)) > MAX_VOXELS:
+            coarse *= 1.01
+        logger.info(
+            f"Collision grid: {coarse:.3f} A voxels instead of "
+            f"{spacing} A (box {' x '.join(f'{x:.1f}' for x in lengths)} A; "
+            f"at most {MAX_VOXELS} voxels per grid)")
+        return coarse
+
+    @staticmethod
     def _check_box(fillers, matrix, lengths, cfg) -> None:
         """
         Flag bodies that may touch their own periodic image.
@@ -423,6 +503,9 @@ class NanocompositeMCStrategy(PlacementStrategy):
         path).  Larger bodies (long chains in small boxes) get an exact
         per-trial self-image contact test; fillers must always fit
         (a nanoparticle wider than the box is not a dispersed filler).
+        Rigid bodies more than twice as wide as the box are refused;
+        chains that may be regrown in the box are not (their stage-1
+        conformation is only the first, rigid, try).
         """
         for body in fillers + matrix:
             c = body.local.mean(axis=0)
@@ -443,7 +526,10 @@ class NanocompositeMCStrategy(PlacementStrategy):
                     "enlarge the box (lower initial_density / explicit "
                     "box_dims) or use smaller particles"
                 )
-            if diam >= 2.0 * lengths.min():
+            regrowable = (body.chain is not None
+                          and body.chain.topology != "ring"
+                          and cfg.matrix_placement != "rigid")
+            if diam >= 2.0 * lengths.min() and not regrowable:
                 raise PackingError(
                     f"matrix unit '{body.unit_id}' (diameter {diam:.1f} A) "
                     f"spans more than twice the box (min side "
@@ -520,9 +606,12 @@ class NanocompositeMCStrategy(PlacementStrategy):
                 transforms = grower.grow(body.chain, rng)
                 if transforms is not None:
                     body.regrown = transforms
+                    body.tilts = list(grower.tilts)
+                    body.conformers = body.chain.conformer_choices(
+                        grower.names)
                     body.override = np.vstack([
-                        body.chain.local(m) @ R.T + t
-                        for m, (R, t) in enumerate(transforms)])
+                        body.chain.coords(name) @ R.T + t
+                        for name, (R, t) in zip(grower.names, transforms)])
                     return
         raise PackingError(
             f"Could not place matrix instance {body.instance} "
@@ -675,6 +764,48 @@ class NanocompositeMCStrategy(PlacementStrategy):
                 "min_distance": worst,
                 "note": "pre-grown conformations kept as-is in 'rigid' mode"
                 if n_bad else "no intra-chain contacts beyond 1-4"}
+
+    @staticmethod
+    def _tilt_report(matrix: List[_Body]) -> Optional[Dict[str, object]]:
+        """
+        Junction tilts of the regrown chains (deg; tilting a monomer bends
+        the bond angles at its left atom by up to as much): None when no
+        chain was regrown.
+        """
+        tilts = np.array([t for b in matrix if b.regrown
+                          for t in (b.tilts or [])[1:]], dtype=float)
+        if not len(tilts):
+            return None
+        return {"junctions": int(len(tilts)),
+                "mean": round(float(tilts.mean()), 2),
+                "p95": round(float(np.percentile(tilts, 95)), 2),
+                "max": round(float(tilts.max()), 2),
+                "above_12": int((tilts > 12.0 + 1e-6).sum())}
+
+    @staticmethod
+    def _carve(bodies: List[_Body], regions, lo: np.ndarray,
+               lengths: np.ndarray) -> List[_Body]:
+        """
+        Whole-instance subtract: the bodies kept by the carve regions.
+
+        An instance is tested at its centroid wrapped into the box, with
+        its bounding radius; conservative regions test every atom wrapped
+        into the box instead, so atoms crossing a periodic boundary are
+        seen where they are.
+        """
+        if not regions:
+            return list(bodies)
+        items = []
+        for body in bodies:
+            world = body.world()
+            centroid = world.mean(axis=0)
+            center = lo + np.mod(centroid - lo, lengths)
+            radius = float(np.linalg.norm(world - centroid, axis=1).max())
+            items.append(PlacedItem(
+                body.unit_id, body.instance, body.role,
+                tuple(float(x) for x in center), radius, body,
+                points=lo + np.mod(world - lo, lengths)))
+        return [item.payload for item in apply_carve_regions(items, regions)]
 
     @staticmethod
     def _record(body: _Body) -> PlacementRecord:

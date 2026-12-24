@@ -162,9 +162,8 @@ style is respected (e.g. `lj/charmm/coul/long` sub-styles for OPLS-AA).
 `ff_compatibility.md` lists the host styles, every component with its
 qualification, the cross rule and the number of explicit pairs.
 
-Supported hosts: OPLS-AA, GAFF and GAFF2 (12-6 LJ). Class II hosts
-(PCFF/COMPASS, 9-6) and non-LJ hosts are refused; LOPLS is not
-qualified.
+Supported hosts: OPLS-AA, L-OPLS, GAFF and GAFF2 (12-6 LJ). Class II
+hosts (PCFF/COMPASS, 9-6) and non-LJ hosts are refused.
 
 ## Qualification matrix
 
@@ -174,14 +173,14 @@ entry is backed by a LAMMPS smoke test,
 
 | ID | Phases | Geometry | Surface | Inorganic FF | Polymer FFs | Motion | Cross rule | Grafting |
 |---|---|---|---|---|---|---|---|---|
-| `sio2-interface-hydroxylated` | cristobalite, quartz, amorphous | cluster, imported | hydroxylated | interface_silica | oplsaa, gaff, gaff2 | rigid, frozen | host | – |
+| `sio2-interface-hydroxylated` | cristobalite, quartz, amorphous | cluster, imported | hydroxylated | interface_silica | oplsaa, lopls, gaff, gaff2 | rigid, frozen | host | – |
 | `sio2-interface-grafted` | cristobalite, quartz | cluster | hydroxylated | interface_silica | oplsaa | rigid, frozen | host | silyl_ether |
-| `sio2-clayff-hydroxylated` | cristobalite, quartz, amorphous | cluster, imported | hydroxylated | clayff_silica | oplsaa | rigid | arithmetic | – |
-| `al2o3-clayff-hydroxylated` | corundum | cluster | hydroxylated | clayff_alumina | oplsaa | rigid, frozen | arithmetic | – |
-| `al2o3-clayff-stoichiometric` | corundum | cluster | stoichiometric | clayff_alumina | oplsaa | rigid | arithmetic | – |
-| `c-oplsaa-graphene` | graphene, cnt | sheet, rod | h_passivated | oplsaa_aromatic_carbon | oplsaa | rigid, frozen | host | – |
-| `au-interface-lj` | fcc | cluster | bare | interface_metal_au | oplsaa, gaff2 | rigid | host | – |
-| `ag-interface-lj` | fcc | cluster | bare | interface_metal_ag | oplsaa | rigid | host | – |
+| `sio2-clayff-hydroxylated` | cristobalite, quartz, amorphous | cluster, imported | hydroxylated | clayff_silica | oplsaa, lopls | rigid | arithmetic | – |
+| `al2o3-clayff-hydroxylated` | corundum | cluster | hydroxylated | clayff_alumina | oplsaa, lopls | rigid, frozen | arithmetic | – |
+| `al2o3-clayff-stoichiometric` | corundum | cluster | stoichiometric | clayff_alumina | oplsaa, lopls | rigid | arithmetic | – |
+| `c-oplsaa-graphene` | graphene, cnt | sheet, rod | h_passivated | oplsaa_aromatic_carbon | oplsaa, lopls | rigid, frozen | host | – |
+| `au-interface-lj` | fcc | cluster | bare | interface_metal_au | oplsaa, lopls, gaff2 | rigid | host | – |
+| `ag-interface-lj` | fcc | cluster | bare | interface_metal_ag | oplsaa, lopls | rigid | host | – |
 
 The live matrix is available as data and as Markdown:
 
@@ -370,11 +369,11 @@ bss.generate(backend="direct")                        # or "moltemplate"
 ## Limitations
 
 - TiO2 is geometry-only (no validated TiO2–polymer model is bundled).
-- Carbon is qualified with OPLS-AA hosts only; grafting only for silica
-  with OPLS-AA (`silyl_ether`).
+- Carbon is qualified with OPLS-AA and L-OPLS hosts only; grafting only
+  for silica with OPLS-AA (`silyl_ether`).
 - Bundled inorganic models are nonbonded: no flexible particles.
 - Charged particles / counter-ions, nanoparticles together with a
-  substrate slab, and LOPLS / Class II hosts are not supported.
+  substrate slab, and Class II hosts are not supported.
 - Long, bulky chains (e.g. PMMA) are slow to regrow in crowded boxes;
   build dilute (`initial_density` 0.25–0.35) and compress in MD.
 

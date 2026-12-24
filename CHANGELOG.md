@@ -7,6 +7,301 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`extra_parameters`** (`generate()` and `BoxPacker`): moltemplate .lt
+  files with bonded parameters the force field lacks, imported right after
+  the force-field file (their rules also override the force field's for
+  the same atom types). See "Missing bonded parameters" in
+  `docs/guides/force-fields.md`.
+- **`GeometryConfig.sample_backbone_torsions`** (default True): MC chain
+  growth samples the backbone torsions inside the repeat units (see
+  Changed and "Torsions inside the repeat units" in
+  `docs/guides/mc-placement.md`).
+- **L-OPLS hosts for nanoparticle fillers**: the qualification matrix
+  now lists `lopls` wherever OPLS-AA is qualified (silica with INTERFACE
+  or CLAYFF, alumina, graphene/CNT, gold, silver), each with its own
+  LAMMPS smoke test; L-OPLS has the OPLS-AA functional form and geometric
+  mixing. It was left out because its polymer typing failed in moltemplate
+  before 2.1.0. Grafted silica (`silyl_ether`) stays OPLS-AA only: the
+  linkage terms come from OPLS-AA.
+- **`seed=` for bead-spring models** (`BeadSpringPolymer`,
+  `BeadSpringPolymer.kremer_grest`, `BeadSpringSystem`): the SAW,
+  geometric and MC configurations and the CG filler placement draw from
+  the model's own random generator, so a seeded build is reproducible
+  without touching numpy's global RNG. Without `seed`, `np.random.seed`
+  controls them as before.
+
+### Changed
+
+- **MC chain growth samples the torsions inside the repeat units**
+  (output change for MC-grown chains whose middle repeat units have a
+  rotatable backbone bond: PE, PP, PS, PVC, PEO, PDMS, nylons, polyesters,
+  polycarbonates, polyurethanes, ...) — a repeat unit was placed as a
+  rigid body with its backbone torsions anti, so only the junction
+  torsions were sampled and long repeat units were straight rods: nylon-6
+  and polyurethane chains came out two to three times too extended, and at
+  melt density atom-level packing rejected them for spanning more than
+  twice the box. Every middle repeat unit now gets a library of up to 64
+  backbone conformers (each sp3-sp3 backbone torsion trans with
+  probability 1/2, gauche+/- with 1/4 each; other single bonds such as
+  aryl-O, aryl-C and CH2-C(=O) one of 8 values 45 deg apart; amide, ester,
+  conjugated and ring bonds keep their value; an unbiased sample of 64
+  overlap-free conformations), written as variants `<unit>_c<k>` with the
+  unit's atoms, types and charges, and growth draws one with every
+  junction torsion, with a one-step look-ahead. Together with the next
+  entries (junction torsions, caps, atom-level tests), the chain
+  stiffness C(n) = <R^2(n)>/(n <l^2>) at the largest n (100 chains)
+  against 2.1.0: polyethylene 120 bonds 17.0 -> 7.4 (real C_inf 6.7),
+  polypropylene 14.0 -> 7.8 (about 6), polystyrene 9.3 -> 7.2 (9.5),
+  PMMA 6.2 -> 10.1 (about 8), PDMS 12.5 -> 6.7 (6.3), nylon-6 17.0 -> 7.3
+  (about 6), nylon-6,6 50 -> 8.4, BDO/HDI polyurethane 59 -> 8.0,
+  polylactide 20.0 -> 5.1, PEO 6.6 -> 5.3. The table is in "Torsions
+  inside the repeat units" in `docs/guides/mc-placement.md`. Vinyl units
+  whose gauche conformers do not fit next to their neighbours
+  (polyisobutylene) stay rigid, as before: their all-trans conformer alone
+  would make a straight crankshaft. `GeometryConfig(sample_backbone_torsions=False)` restores
+  rigid repeat units. Mirror images, backbone conformers and
+  position-specific types (`_p<pos>`) combine (`<unit>_p<pos>_c<k>_T1`),
+  for every force field including OpenFF.
+- **Junction torsions follow the chemistry of the junction bond**
+  (output change for linear chains grown by MC, placed deterministically
+  or regrown in the box) — the torsion about the bond joining two repeat
+  units was drawn uniformly, so many amide, ester, urethane and carbonate
+  bonds between repeat units came out cis or twisted, which MD at room
+  temperature does not undo (a barrier of about 20 kcal/mol). With rigid
+  repeat units (as in 2.1.0; 8 chains of 30 units), the junctions more
+  than 90 deg from trans were 52% for nylon-6 and BDO/HDI polyurethane,
+  36% for bisphenol-A polycarbonate, 35% for an aramid, 21% for
+  polylactide and 19% for PET, and 37% of polyacetylene's junctions were
+  far from s-trans. Each junction is now classified on the whole chain
+  molecule: amide, ester, urethane, carbonate and thioester junctions are
+  trans (180 +- 8 deg), junctions between two double bonds s-trans
+  (+- 10 deg), sp3-sp3 junctions take rotational isomeric states (trans
+  1/2, gauche+/- 1/4 each, +- 10 deg), all others stay uniform. The same
+  chains now have every planar junction within 30 deg of trans and grow
+  without retries. The distributions are stored per chain in
+  `geometry.json` (`junction_torsions`, with their reference atoms) and
+  in the stage-2 chain file, and MC growth (with its look-ahead),
+  deterministic placement (most likely torsion first) and in-box regrowth
+  draw from them. A pilot check grows chains of each repeat unit with the
+  rotational isomeric states and with uniform torsions; where the states
+  do worse (PMMA, whose bulky alpha substituents shift its real states),
+  that unit's junctions stay uniform. `AutoPoly.mc.JunctionTorsion` is the
+  distribution; `pipeline.geometry.bond_kind` / `classify_junction` the
+  classification.
+- **In-box regrowth samples the backbone conformers of the repeat units**
+  (output change for chains that atom-level packing regrows) — a regrown
+  chain kept the conformer each repeat unit had in stage 1 and drew only
+  the junction torsions, so with trans amide and ester junctions a chain
+  of rigid-looking units could hardly change shape. Each regrown unit now
+  draws a conformer from its library with every junction torsion, as
+  chain growth does, and the regrown chain class instantiates and imports
+  that conformer's class (`<unit>_c<k>[_T1]`, same atoms, types and
+  charges). Stage 2 therefore writes an `.lt` file for every conformer of
+  a repeat unit that a chain uses (up to 64 and their mirror images, more
+  with position-specific types: 280-370 files, 4-11 MB, for a nylon-6 or
+  polyurethane build), and the chain file lists them (`alternatives`).
+  Forced regrowth of nine polymers (3 chains of 12
+  units; OPLS-AA, GAFF2, OpenFF) switched 15-30 of the 36 units to another
+  conformer, and every system ran in LAMMPS.
+- **Repeat units are embedded with their neighbours as caps** (output
+  change for every MC-grown or deterministically placed polymer with more
+  than one repeat unit) — each fragment was embedded and relaxed with a
+  methyl group on every cut bond, and the open valence (the direction of
+  the bond to the next repeat unit) came from it. So the junction angle
+  was that of a methyl neighbour: Si-O-Si was 119 deg in PDMS (C-O-Si;
+  real and MMFF94 Si-O-Si about 142 deg), an amide N was a pyramidal
+  amine N with C-N-C 113 deg instead of 121-123 deg, and the CH2 of a
+  vinyl polymer had the angle of a CH2 next to a methyl group, not next to
+  a substituted carbon. In PDMS this also made the internal Si-O torsions
+  trans in only 20% of the units against 67% at the junctions, and in
+  polystyrene gauche junctions clashed with the phenyl rings (85% of the
+  junctions trans, C(n) 12.6 against the real 9.5). Now the cap is the
+  atom across the cut bond in the chain with its other heavy neighbours
+  over non-ring bonds, each saturated with hydrogens (an ethyl group for a
+  polyethylene CH2, a tert-butyl group for the quaternary carbon of PMMA,
+  an acetyl group for a carbonyl carbon, SiMe2OH, a vinyl group in a
+  polyene; a phenyl substituent becomes a methyl group); a methyl group is
+  still used where MMFF94 has no parameters for the capped fragment.
+  Si-O-Si is now 142 deg, the nylon-6 junction C-N-C 122 deg, the aramid
+  one 127 deg, the CH2 angle 117 deg in polystyrene and 122 deg in PMMA
+  (as in the real polymer); polystyrene junctions are 58% trans (C 7.2),
+  and PMMA keeps its backbone conformer library (it used to stay rigid).
+  Identical fragments with different neighbours (in copolymers) are
+  embedded separately.
+- **MC chain growth tests atoms, not monomer spheres** (output change for
+  MC-grown chains of long or bulky repeat units: polyurethanes,
+  polyesters, polycarbonates, polystyrene, PMMA, ...) — besides the
+  atom-level overlap test, every junction trial was rejected when a sphere
+  around the new repeat unit (its C, N, O and S atoms) overlapped the
+  sphere of a repeat unit three or more positions back. For a
+  polyurethane unit that sphere is about 10 A in radius, so units could
+  not approach where no atoms overlap, and chains came out stiffer: C(n)
+  at 131 bonds 9.9 with the sphere test, 8.2 without; nylon-6,6 9.4 ->
+  8.1, PC 10.3 -> 9.3. The atom-level test (0.65 times the van der Waals
+  contact distance, every atom of the chain) is exact and is now the only
+  one for repeat units with open-valence data; units without it still use
+  the spheres (`mc_intrachain_exclude_neighbors`).
+- **Faster MC chain growth** — the torsion-independent part of each
+  junction trial (alignment of the new repeat unit to the junction bond,
+  reference torsion) is computed once per placement and conformer, and
+  templates keep their derived data (junction sites, backbone neighbours,
+  radii); the atom-level test finds the exempt pairs without building a
+  lookup table. Same chains as before, bit for bit; with the changes
+  above, 20 PMMA 30-mers take 28 s instead of 94 s in 2.1.0.
+- **`mc_random` packs atoms instead of bounding spheres** (output change
+  for every system packed with the default strategy) — `mc_random` placed
+  each chain or molecule as a whole bounding sphere in a non-periodic box,
+  clear of all other spheres, with a grid fallback, so coils could not
+  interpenetrate: in a benchmark of PE, PS, PMMA, nylon-6, PC and
+  polyurethane melts (8-10 MC-grown chains, 1350-4820 atoms) it failed
+  every box from 0.2 to 0.6 g/cm^3, and its own auto-sized box, with
+  "fallback grid is full" (it also crashed with numpy's `high - low < 0`
+  for a sphere wider than half the box). It now runs the atom-level
+  engine of the nanocomposite strategy (`"nanocomposite_mc"` is the same
+  engine under another name): each instance gets a random orientation and
+  position in a periodic box, its atoms keep 1.7 A (1.2 A for hydrogen)
+  from the atoms of the other instances (minimum image), chains that do
+  not fit as rigid bodies are regrown in the box around the others, the
+  clearances are verified exactly, and an instance that cannot be placed
+  is a `PackingError`, never a fallback to overlapping positions. The
+  same benchmark placed 29 of the 30 boxes, in 0.2-4.6 s, without a
+  contact (polyurethane at 0.6 g/cm^3 failed with a `PackingError`).
+  - The box is sized by mass, at `NanocompositePacking.initial_density`
+    (default 0.35 g/cm^3; set it with `packing=NanocompositePacking(...)`),
+    unless `box_size`/`box_dims` is given; an explicit `monomer_density`
+    only enlarges it, as before (the larger estimate wins; 0.085
+    monomers/A^3 is about 4 g/cm^3 for PE). `monomer_density` and
+    `mc_max_attempts` of `generate()`/`BoxPacker` now default to None, the
+    strategy's default; `on_substrate` keeps 0.085 monomers/A^3 and 10000
+    attempts, and an explicit `mc_max_attempts` sets
+    `NanocompositePacking.max_attempts`.
+  - `subtract=` removes whole instances by their centroid as before;
+    `conservative=True` regions now test every atom, wrapped into the box,
+    so atoms that cross a periodic boundary are seen where they are.
+  - Chains more than twice as wide as the box are placed or regrown
+    instead of refused (`nanocomposite_mc` too; not with
+    `matrix_placement="rigid"`). Boxes that would need more than 2^27
+    collision voxels use coarser voxels (still conservative).
+  - `system.data` lists the instances in unit order (`nanocomposite_mc`
+    wrote the matrix largest instance first).
+  - Hand-made `UnitLibrary` manifests without the stage-2 coordinate files
+    cannot be packed by `mc_random` (use `grid`). `compute_auto_box_size`,
+    `emit_lt_command` and `unit_role` moved from
+    `AutoPoly.packing.random_mc` to `AutoPoly.packing.on_substrate`.
+- **Angles without force-field parameters are an error** (OPLS-AA, L-OPLS,
+  GAFF, GAFF2, DREIDING, COMPASS): moltemplate leaves such an angle out of
+  `system.data`, and AutoPoly only warned, so the structure lost its
+  bending term. It now stops with a `WorkflowError` listing the missing
+  type combinations with the classes the rules must match (e.g.
+  `54-57-712 [CT-CT-CY] x1`); supply them with `extra_parameters` or use
+  another force field. Missing dihedrals remain a warning. GAFF/GAFF2 fill
+  missing terms from corresponding types first, as before. Under OPLS-AA
+  and L-OPLS this refuses, among others, polycarbonate (O-C-O), PPS and
+  aryl sulfones (C-S-C), polyacetylene, thiophenes, oxazole, monomeric
+  alpha,beta-unsaturated carbonyls (methyl acrylate, crotonaldehyde) and
+  PVDF, which 2.1.0 built without those angles.
+- **A bond without force-field parameters is reported clearly**: the
+  moltemplate failure now names the two atom types and their bond classes
+  (e.g. `56 (bond class CT) and 962 (bond class CF)`) instead of
+  "Moltemplate execution failed"; other moltemplate errors are passed on
+  with their message.
+
+### Fixed
+
+- **OPLS-AA/L-OPLS used tryptophan parameters for terms they have no
+  parameters for** (output change for systems with such terms) —
+  moltemplate's `oplsaa.lt` names the rules of BOSS class C* `C£` but kept
+  `C**` as their glob, which matches every carbon class although no atom
+  type has class C*. These 38 rules were copied into the parameter subset
+  whenever a carbon matched, and won where no later rule matched: PVDF's
+  CH2-CF2 bond got the tryptophan C*-CT bond (317 kcal/mol/A^2, 1.495 A)
+  and its CF-CT-H angles C*-CT-HC ones; the CT-CT-CY angles of
+  poly(vinylcyclopropane) and some torsions of PAN (at the nitrile), NMP
+  and methylcyclopropane/-butane also took C* parameters. They are now
+  left out: such
+  terms are reported as missing (see Changed) instead of silently taking
+  unrelated parameters.
+
+- **Bead-spring rings and tadpoles usually failed to close and fell back
+  to overlapping geometric placement** (output change for bead-spring SAW
+  configurations of rings and other cyclic architectures, and of any
+  chain whose growth had to backtrack) — the growing arc of a cycle was a
+  free random walk, so its last bead was often out of reach of the bead
+  it had to bond to, and backtracking reset its depth after every placed
+  bead, so it only ever re-drew the last bead. Per attempt (200 seeds),
+  an 8-bead ring closed in 52% of the attempts, a 20-bead ring in 11%, a
+  60-bead ring in 3%, and 20 rings of 20 beads in a 12 sigma box or 5
+  tadpoles of 40+10 beads never; after the retries, `generate()` logged
+  "SAW failed, falling back to geometric placement" and wrote a
+  configuration with overlaps. Ring growth now keeps each bead within
+  reach of the closure (at most as many bond lengths as bonds remain),
+  and the backtracking depth keeps growing until the chain gets past the
+  bead that failed: all these cases close in 198-200 of 200 attempts, in
+  0.002-0.7 s instead of 0.4-1.6 s. Dense linear melts also succeed more
+  often (30 chains of 50 beads at 0.7 beads/sigma^3: 13/20 -> 19/20
+  attempts, 3x faster). This also fixes the intermittently failing
+  tadpole test.
+- **Repeat units with both `[*]` on one atom failed deep in stage 1**
+  (`[*]C[*]`, `[*][Si]([*])(C)C`: "Could not find atoms for map numbers
+  100, 101") — the chain builder marks each junction atom with a single
+  map number, so one atom cannot carry both junctions. `Polymer` now
+  rejects such a middle monomer with a `ValidationError` that says to
+  write two repeat units as one (`[*]CC[*]` for `[*]C[*]`).
+- **Chains regrown in the box had bond angles bent by up to 35 deg at
+  their junctions** (output change for chains that atom-level packing
+  regrows, about half of the chains of a melt at 0.35 g/cm^3, and for
+  chains grafted to nanoparticles) — every regrown monomer was tilted at
+  its junction atom by a random angle of up to 35 deg (15 deg for the
+  first monomer of a graft), drawn uniformly in solid angle, so most
+  tilts were large: in 12 regrown PE 30-mers the C-C-C angles spread
+  5.2 deg around 113.4 deg (82-146 deg). The tilt is now thermal first (a
+  2D Gaussian of 4 deg per component, at most 12 deg, about the spread
+  of a C-C-C angle at 300 K); only a monomer that fits at no thermal
+  tilt is tried at up to 20 and then 35 deg. The same chains: spread
+  1.7 deg (96-126 deg), 5 of 348 junctions above 12 deg, packing time
+  unchanged. The packing report lists the junction tilts
+  (`regrowth_tilt_deg`).
+- **Regrown chains had nearly linear junctions at one-bond connection
+  atoms** (output change for `nanocomposite_mc` chains that are regrown in
+  the box, and for chains grafted to nanoparticles) — in-box regrowth
+  estimated each junction direction itself, and for a connection atom
+  with a single bond in its monomer (the ether O of PEO, PET, PC or PSU,
+  the S of PPS) it took the clearest direction, which made C-O-C
+  ~178 deg at every junction. Regrowth now uses the open valence that
+  stage 1 records from the relaxed capped fragment (`open_valence` in
+  `geometry.json`, carried into the chain templates): 100-120 deg. The
+  estimate remains for geometry written without that record.
+- **Ring polymers were not closed: junction bonds 2.5-3.5 A, and most
+  rings overlapped themselves** (output change for every `topology="ring"`
+  chain) — stage 1 put the monomers on a circle of radius
+  `offset * n / (2 pi)`, ignoring their connection atoms. Junction bonds
+  came out 2.5-3.5 A long, with C-C-C angles of 171 deg in polyethylene
+  and 37-86 deg in nylon-6. Polystyrene, PMMA, nylon-6, PET, PC and
+  polyurethane rings of 3-20 units had atoms 0.14-0.75 A apart, and
+  stage 3 refused them ("placed chain(s) still self-overlap"). A 12-unit
+  polyethylene ring started LAMMPS at 16,000 kcal/mol per three chains.
+  Whether the 3-unit polyethylene ring of `test_ring_polymer_end_to_end`
+  passed depended on its random tacticity pattern (global `random`), so
+  the test passed in the full suite and failed alone. Rings are now
+  closed (`mc.chain_growth.ring_transforms`). The connection atoms start
+  on a crown polygon whose edges are the monomer chords and the
+  junction bonds at their covalent lengths. Each monomer is spun to point
+  its open valences along the junction bonds without overlaps, and the
+  ring is then relaxed monomer by monomer. All those rings now pass
+  stage 3 and run in LAMMPS. Junction bonds are within 0.15 A of their
+  covalent length, and polyethylene junction angles are 106-116 deg. The same polyethylene
+  system starts at 430 kcal/mol. Rings are rigid in the box, so large
+  rings need a dilute start: 12-unit nylon-6, PET and polyurethane rings
+  pack at `initial_density=0.1`. Variants without open-valence data keep
+  the circle.
+- **The ring examples in the docs did not validate**: "Complement SMILES"
+  and "Troubleshooting" showed `sequence=["[*]CC[*]"] * 50`, which
+  `Polymer` rejects (the first and last units need one wildcard). A ring
+  is written like a linear chain, and every position is built from the
+  middle unit; the examples now say so.
+
 ## [2.1.0] - 2026-12-23
 
 AutoPoly 2.1 adds polymer nanocomposites, crystalline silica substrates and

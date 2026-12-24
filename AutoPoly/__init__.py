@@ -23,7 +23,7 @@ Three-Stage Pipeline (Geometry -> Typing -> Packing):
 Inorganic components (shared AutoPoly.materials foundation):
 - SubstrateSpec(builder=...): built-in crystalline silica slabs
 - Nanoparticle: nanoparticle fillers (silica, alumina, titania, carbon,
-  gold, silver) for polymer nanocomposites ("nanocomposite_mc" packing)
+  gold, silver) for polymer nanocomposites (atom-level "mc_random" packing)
 - Material / AutoPoly.materials: material registry, inorganic force-field
   adapters and the md_ready qualification matrix
 

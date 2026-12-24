@@ -15,6 +15,7 @@ Key Features:
 Main Classes:
 - CollisionDetector: Efficient 3D collision detection using cell-linked lists
 - ChainGrowthMC: Self-avoiding random walk for building polymer chains
+- JunctionTorsion: Torsion distribution at a junction between repeat units
 - MolecularPlacementMC: Random placement of polymers/molecules in simulation box
 
 Examples:
@@ -60,6 +61,8 @@ from .chain_growth import (
     random_rotation_matrix,
 )
 
+from .junction_torsions import JunctionTorsion
+
 from .placement import (
     PolymerPlacement,
     MoleculePlacement,
@@ -81,6 +84,7 @@ __all__ = [
     "rotation_matrix_align_vectors",
     "rotation_matrix_to_axis_angle",
     "random_rotation_matrix",
+    "JunctionTorsion",
     # Placement
     "PolymerPlacement",
     "MoleculePlacement",

@@ -49,8 +49,8 @@ def generate(
     strategy: str = "mc_random",
     geometry_config: Optional[GeometryConfig] = None,
     box_size: Optional[float] = None,
-    mc_max_attempts: int = 10000,
-    monomer_density: float = 0.085,
+    mc_max_attempts: Optional[int] = None,
+    monomer_density: Optional[float] = None,
     rng_seed: Optional[int] = None,
     run_moltemplate: bool = True,
     substrate: Optional[SubstrateSpec] = None,
@@ -60,6 +60,7 @@ def generate(
     packing: Optional[object] = None,
     inorganic_force_fields: Optional[dict] = None,
     allow_unqualified: bool = False,
+    extra_parameters: Optional[list] = None,
 ) -> PlacementResult:
     """
     Generate a complete LAMMPS system in one call (three-stage pipeline).
@@ -79,17 +80,26 @@ def generate(
         force_field: Force field name (see FORCE_FIELD_REGISTRY).
             Defaults to "oplsaa".
         strategy: Box packing strategy ("mc_random", "grid",
-            "on_substrate", "nanocomposite_mc", ...). Defaults to
-            "mc_random". When ``substrate`` is given and strategy is left at
-            its default, "on_substrate" is selected automatically; with
-            Nanoparticle fillers, "nanocomposite_mc".
+            "on_substrate", ...). Defaults to "mc_random": atom-level
+            random placement in a periodic box, chains regrown in place
+            when they do not fit (see docs/guides/mc-placement.md).
+            When ``substrate`` is given and strategy is left at its
+            default, "on_substrate" is selected automatically; with
+            Nanoparticle fillers, "nanocomposite_mc" (the same engine as
+            "mc_random").
         geometry_config: Optional GeometryConfig for stage 1 (MC chain
             growth parameters). Defaults to GeometryConfig().
         box_size: Optional explicit box edge length (Angstrom) for stage 3.
-        mc_max_attempts: Maximum placement attempts for MC placement.
-            Defaults to 10000.
-        monomer_density: Target monomer density (monomers/A^3) for MC box
-            sizing. Defaults to 0.085.
+        mc_max_attempts: Maximum random placement attempts per instance
+            (filler, molecule, ring; chains in "rigid" mode). Defaults to
+            None: NanocompositePacking.max_attempts (4000) for "mc_random",
+            10000 for "on_substrate".
+        monomer_density: Monomer number density (monomers/A^3) for the
+            auto-sized box. Defaults to None. "mc_random" sizes the box by
+            mass density (NanocompositePacking.initial_density, 0.35
+            g/cm^3) and uses a larger box where this density asks for
+            one; "on_substrate" sizes the film at this density (0.085
+            when None).
         rng_seed: Optional master seed for reproducible conformer
             embedding (stage 1), MC chain growth (stage 1), box packing
             (stage 3), and built-in substrate slab construction. Each
@@ -106,7 +116,7 @@ def generate(
             "on_substrate" strategy automatically.
         subtract: Optional list of CarveRegion specs (CutAbove, Cylinder,
             ...) removing whole instances after placement. Supported by
-            "mc_random" and "on_substrate".
+            "mc_random" (without fillers) and "on_substrate".
         box_dims: Optional per-axis box sides (lx, ly, lz) in Angstrom;
             any element may be None (auto-sized). Overrides box_size per
             axis where given.
@@ -117,13 +127,18 @@ def generate(
             For "gaff"/"gaff2": ``{"typing_backend": "antechamber"}`` takes
             the atom types from a user-installed AmberTools antechamber
             (optional ``antechamber`` path and ``timeout``).
-        packing: Optional NanocompositePacking (strategy
-            "nanocomposite_mc": initial/target density, clearances, gap,
-            seed).
+        packing: Optional NanocompositePacking configuring the
+            atom-level placement ("mc_random" / "nanocomposite_mc"):
+            initial/target density, clearances, filler gap, attempts,
+            seed.
         inorganic_force_fields: Optional {component id: inorganic force
             field} stage-2 overrides (e.g. {"substrate": "clayff"}).
         allow_unqualified: Type nanoparticle combinations that are not in
             the qualification matrix (recorded as user-qualified).
+        extra_parameters: Optional list of moltemplate .lt files with
+            bonded parameters the force field lacks, imported after the
+            force field (see BoxPacker and "Missing bonded parameters" in
+            docs/guides/force-fields.md).
 
     Returns:
         PlacementResult from the packing stage.
@@ -199,6 +214,8 @@ def generate(
             subtract=subtract,
             box_dims=box_dims,
             **({"packing": packing} if packing is not None else {}),
+            **({"extra_parameters": extra_parameters}
+               if extra_parameters else {}),
         ).pack(units)
 
         logger.info("Successfully completed polymer generation")
@@ -286,12 +303,13 @@ def _resolve_packing_seed(
     strategy: str, packing: Optional[object], plan: SeedPlan
 ) -> Optional[int]:
     """
-    Effective packing seed: an explicit nanocomposite seed wins.
+    Effective packing seed: an explicit NanocompositePacking seed wins.
 
-    Only the ``nanocomposite_mc`` strategy reads ``packing.seed``; other
-    strategies keep the master-derived packing sub-seed.
+    Only the atom-level strategy ("mc_random" / "nanocomposite_mc") reads
+    ``packing.seed``; other strategies keep the master-derived packing
+    sub-seed.
     """
-    if (strategy == "nanocomposite_mc" and packing is not None
+    if (strategy in ("mc_random", "nanocomposite_mc") and packing is not None
             and getattr(packing, "seed", None) is not None):
         return packing.seed
     return plan.seed_for("packing")
@@ -348,6 +366,7 @@ def _resolve_strategy(
                 "the filler obstacles"
             )
         if strategy == "mc_random":
+            # same engine; the name marks filler systems in the reports
             logger.info("Nanoparticle fillers given: selecting strategy "
                         "'nanocomposite_mc'")
             return "nanocomposite_mc"
