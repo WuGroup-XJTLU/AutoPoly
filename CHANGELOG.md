@@ -156,6 +156,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   map number, so one atom cannot carry both junctions. `Polymer` now
   rejects such a middle monomer with a `ValidationError` that says to
   write two repeat units as one (`[*]CC[*]` for `[*]C[*]`).
+- **Chains regrown in the box had bond angles bent by up to 35 deg at
+  their junctions** (output change for chains that atom-level packing
+  regrows, about half of the chains of a melt at 0.35 g/cm^3, and for
+  chains grafted to nanoparticles) — every regrown monomer was tilted at
+  its junction atom by a random angle of up to 35 deg (15 deg for the
+  first monomer of a graft), drawn uniformly in solid angle, so most
+  tilts were large: in 12 regrown PE 30-mers the C-C-C angles spread
+  5.2 deg around 113.4 deg (82-146 deg). The tilt is now thermal first (a
+  2D Gaussian of 4 deg per component, at most 12 deg, about the spread
+  of a C-C-C angle at 300 K); only a monomer that fits at no thermal
+  tilt is tried at up to 20 and then 35 deg. The same chains: spread
+  1.7 deg (96-126 deg), 5 of 348 junctions above 12 deg, packing time
+  unchanged. The packing report lists the junction tilts
+  (`regrowth_tilt_deg`).
 - **Regrown chains had nearly linear junctions at one-bond connection
   atoms** (output change for `nanocomposite_mc` chains that are regrown in
   the box, and for chains grafted to nanoparticles) — in-box regrowth

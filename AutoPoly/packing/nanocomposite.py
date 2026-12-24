@@ -186,6 +186,7 @@ class _Body:
     lt_path: Optional[Path] = None          # typed class file (polymers)
     override: Optional[np.ndarray] = None   # regrown world coordinates
     regrown: Optional[list] = None          # regrown monomer transforms
+    tilts: Optional[list] = None            # regrown monomer tilts (deg)
     intra_clash: int = 0                    # stage-1 intra-chain contacts
     n_core: Optional[int] = None            # grafted fillers: core atoms
 
@@ -288,6 +289,7 @@ class NanocompositeMCStrategy(PlacementStrategy):
         report["config"] = cfg.to_dict()
         report["voxel_size"] = [round(float(h), 4) for h in matrix_grid.h]
         report["regrown_chains"] = [b.instance for b in matrix if b.regrown]
+        report["regrowth_tilt_deg"] = self._tilt_report(matrix)
         report["intrachain"] = self._verify_intrachain(matrix, lengths, cfg)
         # emitted fillers first, then the matrix in unit order (stable
         # molecule IDs; placement went largest first)
@@ -316,7 +318,9 @@ class NanocompositeMCStrategy(PlacementStrategy):
                f"filler-matrix {mins['filler_matrix']}, " if fillers else "")
             + f"min matrix-matrix {mins['matrix_matrix']} A"
             + (f"; {len(report['regrown_chains'])} chain(s) regrown in the "
-               "box" if report["regrown_chains"] else "")
+               f"box (junction tilt max "
+               f"{report['regrowth_tilt_deg']['max']} deg)"
+               if report["regrowth_tilt_deg"] else "")
         )
         return PlacementResult(records=records, box_bounds=bounds,
                                report=report, extra_lt_files=extra)
@@ -601,6 +605,7 @@ class NanocompositeMCStrategy(PlacementStrategy):
                 transforms = grower.grow(body.chain, rng)
                 if transforms is not None:
                     body.regrown = transforms
+                    body.tilts = list(grower.tilts)
                     body.override = np.vstack([
                         body.chain.local(m) @ R.T + t
                         for m, (R, t) in enumerate(transforms)])
@@ -756,6 +761,23 @@ class NanocompositeMCStrategy(PlacementStrategy):
                 "min_distance": worst,
                 "note": "pre-grown conformations kept as-is in 'rigid' mode"
                 if n_bad else "no intra-chain contacts beyond 1-4"}
+
+    @staticmethod
+    def _tilt_report(matrix: List[_Body]) -> Optional[Dict[str, object]]:
+        """
+        Junction tilts of the regrown chains (deg; tilting a monomer bends
+        the bond angles at its left atom by up to as much): None when no
+        chain was regrown.
+        """
+        tilts = np.array([t for b in matrix if b.regrown
+                          for t in (b.tilts or [])[1:]], dtype=float)
+        if not len(tilts):
+            return None
+        return {"junctions": int(len(tilts)),
+                "mean": round(float(tilts.mean()), 2),
+                "p95": round(float(np.percentile(tilts, 95)), 2),
+                "max": round(float(tilts.max()), 2),
+                "above_12": int((tilts > 12.0 + 1e-6).sum())}
 
     @staticmethod
     def _carve(bodies: List[_Body], regions, lo: np.ndarray,

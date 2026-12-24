@@ -16,8 +16,12 @@ When rigid placement fails, the chain is regrown monomer by monomer
   for sp3 atoms) are
   aligned anti-parallel along the junction bond (stored junction length);
   the torsion about the junction bond is sampled uniformly and the new
-  monomer may tilt by up to ``max_tilt`` degrees from the ideal alignment
-  (bulky junctions in distorted fragment conformers otherwise dead-end),
+  monomer may tilt from the ideal alignment, pivoting on its left atom
+  (bulky junctions in distorted fragment conformers otherwise dead-end).
+  The tilt first has thermal size (TILT_LEVELS: about the 4 deg spread of
+  a bond angle at room temperature); only a monomer that does not fit
+  with it is retried with wider tilts, up to ``max_tilt`` degrees, which
+  bend the bond angles at its left atom by as much,
 - every trial monomer is tested at the *atom* level: against the shared
   occupancy grid (fillers and other chains, minimum image), against this
   chain's own earlier monomers (minimum image, clearance ``intra``), and
@@ -43,6 +47,13 @@ import numpy as np
 from ..core.exceptions import ValidationError
 from ..pipeline.unit_coords import matrix_to_axis_angle, rotation_matrix
 from .collision_geometry import PeriodicVoxelGrid, random_rotation
+
+#: Tilt levels of a regrown monomer, tried in order until one fits: (sigma,
+#: cap) in degrees.  sigma = per-component standard deviation of a
+#: Gaussian tilt (thermal: a C-C-C angle fluctuates by about 4 deg at
+#: 300 K), None = uniform in the cone up to cap.  Levels above the
+#: grower's max_tilt are left out; the last level is max_tilt itself.
+TILT_LEVELS = ((4.0, 12.0), (None, 20.0))
 
 _LINE = re.compile(r"^(\s*monomer\[(\d+)\]\s*=\s*new\s+)(\S+?)"
                    r"(\.rot\([^)]*\))?(\.move\([^)]*\))?\s*$")
@@ -278,6 +289,18 @@ class ObstacleAwareGrower:
         self.trials = trials
         self.max_backtracks = max_backtracks
         self._valence: Dict[Tuple[str, str], np.ndarray] = {}
+        #: Tilt (deg) of each monomer of the last grown chain (0 = ideal
+        #: junction alignment; the first monomer of a free chain has none).
+        self.tilts: List[float] = []
+
+    @staticmethod
+    def _tilt_levels(max_tilt: float) -> List[Tuple[Optional[float], float]]:
+        """(sigma, cap) tilt levels (radians) up to max_tilt."""
+        if max_tilt <= 0:
+            return [(None, 0.0)]
+        levels = [(None if sg is None else np.radians(sg), np.radians(cap))
+                  for sg, cap in TILT_LEVELS if np.radians(cap) < max_tilt]
+        return levels + [(None, max_tilt)]
 
     def _open(self, tpl: ChainTemplate, k: int, side: str) -> np.ndarray:
         name = tpl.monomers[k]
@@ -347,6 +370,7 @@ class ObstacleAwareGrower:
                          for k in range(1, n)]
         transforms: List[Tuple[np.ndarray, np.ndarray]] = []
         placed: List[np.ndarray] = []
+        self.tilts = []
         backtracks = 0
         k = 0
         if start is None:
@@ -362,12 +386,17 @@ class ObstacleAwareGrower:
             for _ in range(back):
                 transforms.pop()
                 placed.pop()
+                self.tilts.pop()
             k -= back
             backtracks += 1
         return transforms
 
     def _place(self, tpl, k, transforms, placed, excl, rng, start) -> bool:
-        """Batch-evaluate ``trials`` placements of monomer k; keep one."""
+        """
+        Batch-evaluate ``trials`` placements of monomer k and keep one;
+        tilted placements only when no placement of the level before fits
+        (see TILT_LEVELS).
+        """
         local = tpl.local(k)
         info = tpl.info(k)
         T = self.trials
@@ -379,15 +408,23 @@ class ObstacleAwareGrower:
             ov = local[cap] - local[head]
             ov /= np.linalg.norm(ov)
             R0 = _align(ov, -d_anchor)
-            Rs = _axis_rotations(d_anchor,
-                                 rng.uniform(0.0, 2.0 * np.pi, T)) @ R0
-            tilt = min(self.max_tilt, np.radians(anchor.get("max_tilt", 15.0)))
-            if tilt > 0:
-                Rs = _tilt_rotations(d_anchor, tilt, T, rng) @ Rs
             target = np.asarray(anchor["position"], dtype=float) + \
                 anchor["length"] * d_anchor
-            ts = target - np.einsum("tij,j->ti", Rs, local[head])
-        elif k == 0:
+            tilt = min(self.max_tilt, np.radians(anchor.get("max_tilt", 15.0)))
+            for level, (sigma, cap_angle) in enumerate(
+                    self._tilt_levels(tilt)):
+                Rs = _axis_rotations(d_anchor,
+                                     rng.uniform(0.0, 2.0 * np.pi, T)) @ R0
+                tilts, theta = _tilt_rotations(d_anchor, cap_angle, T, rng,
+                                               sigma=sigma,
+                                               identity_first=level == 0)
+                Rs = tilts @ Rs
+                ts = target - np.einsum("tij,j->ti", Rs, local[head])
+                if self._keep(local, Rs, ts, theta, k, transforms, placed,
+                              excl, anchor):
+                    return True
+            return False
+        if k == 0:
             Rs = _random_rotations(rng, T)
             if start is not None:
                 points = np.repeat(np.asarray(start)[None, :], T, axis=0)
@@ -397,26 +434,36 @@ class ObstacleAwareGrower:
                 points = np.array([self.grid.random_free_point(rng)
                                    for _ in range(T)])
             ts = points - np.einsum("tij,j->ti", Rs, local.mean(axis=0))
-        else:
-            pR, pt = transforms[-1]
-            prev = tpl.info(k - 1)
-            right = pR @ tpl.local(k - 1)[prev["right"]] + pt
-            d_prev = pR @ self._open(tpl, k - 1, "right")
-            d_cur = self._open(tpl, k, "left")
-            # left atom along the previous open valence; this monomer's
-            # open valence points back along the junction; torsion about
-            # the junction bond sampled uniformly
-            R0 = _align(d_cur, -d_prev)
-            spins = _axis_rotations(d_prev,
-                                    rng.uniform(0.0, 2.0 * np.pi, T))
-            Rs = spins @ R0
-            if self.max_tilt > 0:
-                # tilt about random axes perpendicular to the junction
-                # bond, pivoting on the new left atom (applied below)
-                tilts = _tilt_rotations(d_prev, self.max_tilt, T, rng)
-                Rs = tilts @ Rs
-            target = right + tpl.junctions[k - 1] * d_prev
+            return self._keep(local, Rs, ts, np.zeros(T), k, transforms,
+                              placed, excl, anchor)
+        pR, pt = transforms[-1]
+        prev = tpl.info(k - 1)
+        right = pR @ tpl.local(k - 1)[prev["right"]] + pt
+        d_prev = pR @ self._open(tpl, k - 1, "right")
+        d_cur = self._open(tpl, k, "left")
+        # left atom along the previous open valence; this monomer's open
+        # valence points back along the junction; torsion about the
+        # junction bond sampled uniformly; tilts about random axes
+        # perpendicular to the junction bond pivot on the new left atom
+        R0 = _align(d_cur, -d_prev)
+        target = right + tpl.junctions[k - 1] * d_prev
+        for level, (sigma, cap_angle) in enumerate(
+                self._tilt_levels(self.max_tilt)):
+            Rs = _axis_rotations(d_prev,
+                                 rng.uniform(0.0, 2.0 * np.pi, T)) @ R0
+            tilts, theta = _tilt_rotations(d_prev, cap_angle, T, rng,
+                                           sigma=sigma,
+                                           identity_first=level == 0)
+            Rs = tilts @ Rs
             ts = target - np.einsum("tij,j->ti", Rs, local[info["left"]])
+            if self._keep(local, Rs, ts, theta, k, transforms, placed, excl,
+                          anchor):
+                return True
+        return False
+
+    def _keep(self, local, Rs, ts, theta, k, transforms, placed, excl,
+              anchor) -> bool:
+        """Keep the first candidate (R, t) that fits; False if none does."""
         cands = np.einsum("nj,tij->tni", local, Rs) + ts[:, None, :]
         active = np.ones(cands.shape[1], dtype=bool)
         if k == 0 and anchor is not None:
@@ -426,7 +473,7 @@ class ObstacleAwareGrower:
             cands[:, anchor["cap"], :] = np.nan
         idx = self.grid.voxel_index(cands[:, active].reshape(-1, 3))
         blocked = self.grid.grid[idx[:, 0], idx[:, 1], idx[:, 2]]
-        ok = ~blocked.reshape(T, -1).any(axis=1)
+        ok = ~blocked.reshape(len(Rs), -1).any(axis=1)
         if anchor is not None:
             # atoms the grid does not see (the own anchor O / Si are
             # excluded from it): 1-3 / 1-4 distances across the new bond
@@ -450,6 +497,7 @@ class ObstacleAwareGrower:
         t = free[int(np.argmax(ok))]
         transforms.append((Rs[t], ts[t]))
         placed.append(cands[t])
+        self.tilts.append(float(np.degrees(theta[t])))
         return True
 
     def _clash_batch(self, cands: np.ndarray, placed: List[np.ndarray],
@@ -497,10 +545,17 @@ def _axis_rotations(axis: np.ndarray, angles: np.ndarray) -> np.ndarray:
 
 
 def _tilt_rotations(axis: np.ndarray, max_angle: float, n: int,
-                    rng: np.random.Generator) -> np.ndarray:
-    """(n, 3, 3) rotations by angles in [0, max_angle] (uniform in solid
-    angle) about random axes perpendicular to ``axis``; the first is the
-    identity (ideal alignment always tried)."""
+                    rng: np.random.Generator, sigma: Optional[float] = None,
+                    identity_first: bool = True
+                    ) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    (n, 3, 3) rotations about random axes perpendicular to ``axis``, and
+    their angles (n,), in radians.  Angles are uniform in solid angle up
+    to ``max_angle``, or with ``sigma`` the length of a 2D Gaussian tilt
+    vector (sigma per component) capped at ``max_angle``.  With
+    ``identity_first`` the first is the identity (ideal alignment always
+    tried).
+    """
     u = axis / np.linalg.norm(axis)
     ref = np.array([1.0, 0.0, 0.0]) if abs(u[0]) < 0.9 else \
         np.array([0.0, 1.0, 0.0])
@@ -508,8 +563,13 @@ def _tilt_rotations(axis: np.ndarray, max_angle: float, n: int,
     e1 /= np.linalg.norm(e1)
     e2 = np.cross(u, e1)
     phi = rng.uniform(0.0, 2.0 * np.pi, n)
-    theta = np.arccos(rng.uniform(np.cos(max_angle), 1.0, n))
-    theta[0] = 0.0
+    if sigma is None:
+        theta = np.arccos(rng.uniform(np.cos(max_angle), 1.0, n))
+    else:
+        theta = np.minimum(sigma * np.sqrt(-2.0 * np.log(
+            1.0 - rng.random(n))), max_angle)
+    if identity_first:
+        theta[0] = 0.0
     ax = np.cos(phi)[:, None] * e1 + np.sin(phi)[:, None] * e2   # (n, 3)
     K = np.zeros((n, 3, 3))
     K[:, 0, 1], K[:, 0, 2] = -ax[:, 2], ax[:, 1]
@@ -518,7 +578,7 @@ def _tilt_rotations(axis: np.ndarray, max_angle: float, n: int,
     c = np.cos(theta)[:, None, None]
     s_ = np.sin(theta)[:, None, None]
     outer = ax[:, :, None] * ax[:, None, :]
-    return c * np.eye(3) + s_ * K + (1.0 - c) * outer
+    return c * np.eye(3) + s_ * K + (1.0 - c) * outer, theta
 
 
 def _random_rotations(rng: np.random.Generator, n: int) -> np.ndarray:

@@ -347,6 +347,8 @@ class TestLongChains:
             nanocomposite=NanocompositePacking(matrix_placement="regrow"))
         result = get_strategy("mc_random").place(ctx)
         assert result.report["regrown_chains"] == ["polymer_1"]
+        tilt = result.report["regrowth_tilt_deg"]
+        assert tilt["junctions"] == 29 and tilt["max"] <= 35.0
         assert result.records[0].lt_command == \
             "polymer_1 = new poly_1__polymer_1"
         assert "poly_1__polymer_1.lt" in result.extra_lt_files

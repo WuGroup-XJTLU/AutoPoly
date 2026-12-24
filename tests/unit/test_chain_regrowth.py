@@ -64,3 +64,42 @@ def test_regrown_ether_junctions_are_bent(tmp_path, seed):
         nxt = world[k + 1][tpl.info(k + 1)["left"]]
         angles.append(_angle(world[k][c], world[k][o], nxt))
     assert max(angles) < 120.0 and min(angles) > 100.0, angles
+
+
+def test_tilt_levels_escalate_up_to_max_tilt():
+    levels = ObstacleAwareGrower._tilt_levels(np.radians(35.0))
+    assert [(None if s is None else round(np.degrees(s), 6),
+             round(np.degrees(c), 6)) for s, c in levels] == \
+        [(4.0, 12.0), (None, 20.0), (None, 35.0)]
+    levels = ObstacleAwareGrower._tilt_levels(np.radians(15.0))
+    assert [round(np.degrees(c), 6) for _, c in levels] == [12.0, 15.0]
+    assert ObstacleAwareGrower._tilt_levels(0.0) == [(None, 0.0)]
+
+
+def test_thermal_tilts_are_gaussian_and_capped():
+    from AutoPoly.packing.chain_regrowth import _tilt_rotations
+
+    axis = np.array([0.3, -0.5, 0.8])
+    axis /= np.linalg.norm(axis)
+    rots, theta = _tilt_rotations(axis, np.radians(12.0), 20000,
+                                  np.random.default_rng(1),
+                                  sigma=np.radians(4.0), identity_first=False)
+    deg = np.degrees(theta)
+    assert deg.max() <= 12.0 + 1e-9
+    # 2D Gaussian (4 deg per component): Rayleigh mean 4*sqrt(pi/2)
+    assert deg.mean() == pytest.approx(4.0 * np.sqrt(np.pi / 2), abs=0.15)
+    # rotations about axes perpendicular to the bond tilt it by theta
+    tilted = rots @ axis
+    assert np.degrees(np.arccos(np.clip(tilted @ axis, -1, 1))) == \
+        pytest.approx(deg, abs=1e-6)
+
+
+def test_free_regrowth_keeps_junctions_untilted(tmp_path):
+    """In an empty box every junction fits at the first, thermal, level."""
+    tpl = _template(tmp_path, PEO)
+    lengths = [60.0, 60.0, 60.0]
+    grower = ObstacleAwareGrower(
+        PeriodicVoxelGrid([0.0, 0.0, 0.0], lengths, 0.5), lengths)
+    assert grower.grow(tpl, np.random.default_rng(4)) is not None
+    assert len(grower.tilts) == tpl.n
+    assert max(grower.tilts) <= 12.0
