@@ -44,8 +44,9 @@ TERMINAL_DUMMY_ISOTOPE = 99  # Isotope to mark terminal dummy atoms (chain ends)
 GEOM_MAP_PROP = "geom_map"  # Atom property holding the chain-level map number
 # Atom property of a connection atom (JSON): the chain atom across its cut
 # bond (the neighboring repeat unit's connection atom) as
-# [atomic number, [[atomic number, bond order], ...]] with the atoms it
-# carries by non-ring double or triple bonds (the O of a carbonyl)
+# [atomic number, [[atomic number, bond order], ...]] with its other heavy
+# neighbors reached by non-ring bonds (the O of a carbonyl, the methyl and
+# ester C of a PMMA quaternary carbon)
 CAP_PROP = "geom_cap"
 
 # Force field -> RDlt .fdefn SMARTS file (located in extern/rdlt_data/)
@@ -980,9 +981,10 @@ def _cap_spec(mol: Chem.Mol, partner: int, conn: int) -> str:
     extras = []
     for bond in atom.GetBonds():
         other = bond.GetOtherAtom(atom)
-        order = {Chem.BondType.DOUBLE: 2, Chem.BondType.TRIPLE: 3}.get(
-            bond.GetBondType())
-        if other.GetIdx() != conn and order and not bond.IsInRing():
+        order = {Chem.BondType.SINGLE: 1, Chem.BondType.DOUBLE: 2,
+                 Chem.BondType.TRIPLE: 3}.get(bond.GetBondType())
+        if other.GetIdx() != conn and order and not bond.IsInRing() \
+                and other.GetAtomicNum() > 1:
             extras.append([other.GetAtomicNum(), order])
     return json.dumps([atom.GetAtomicNum(), extras])
 

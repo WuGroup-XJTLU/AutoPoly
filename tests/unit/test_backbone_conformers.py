@@ -32,6 +32,7 @@ from AutoPoly.pipeline.typing import UnitTyper, mol_from_mapped_smiles
 PE = ["CC[*]"] + ["[*]CC[*]"] * 6 + ["[*]CC"]
 NYLON6 = ["CC(=O)[*]"] + ["[*]NCCCCCC(=O)[*]"] * 4 + ["[*]NC"]
 PMMA = ["CC(C)(C(=O)OC)[*]"] + ["[*]CC(C)(C(=O)OC)[*]"] * 3 + ["[*]CC(C)C(=O)OC"]
+PIB = ["CC(C)(C)[*]"] + ["[*]CC(C)(C)[*]"] * 3 + ["[*]CC(C)C"]
 PEO = ["CCO[*]"] + ["[*]CCO[*]"] * 4 + ["[*]CCO"]
 PU = ["C[*]"] + ["[*]OCCCCOC(=O)NCCCCCCNC(=O)[*]"] * 3 + ["[*]OC"]
 PC = (["C[*]"] + ["[*]Oc1ccc(cc1)C(C)(C)c1ccc(cc1)OC(=O)[*]"] * 12
@@ -273,12 +274,19 @@ class TestGeometryLibraries:
         assert not any(v.get("conformer_of") for v in data["variants"].values())
 
     def test_crowded_crankshaft_library_is_dropped(self, tmp_path):
-        """PMMA's gauche conformers never fit in a chain, and its all-trans
-        conformer is a crankshaft: the library is dropped (pilot chain).
-        Its pilot chains grow less often with rotational-isomeric junction
-        torsions than with uniform ones: its junctions stay free."""
-        data = _build(tmp_path, PMMA, chains=1).data
+        """Polyisobutylene's gauche conformers never fit in a chain, and its
+        all-trans conformer is a crankshaft: the library is dropped (pilot
+        chain)."""
+        data = _build(tmp_path, PIB, chains=1).data
         assert not _conformers(data["variants"])
+
+    def test_pmma_junctions_stay_free(self, tmp_path):
+        """PMMA keeps its library (with its neighbours as caps, its CH2
+        opens to about 122 deg and gauche units fit), but its pilot chains
+        grow less often with rotational-isomeric junction torsions than
+        with uniform ones: its junctions stay free."""
+        data = _build(tmp_path, PMMA, chains=1).data
+        assert _conformers(data["variants"])
         assert {j["kind"] for j in data["chains"][0]["junction_torsions"]} \
             == {"free"}
 

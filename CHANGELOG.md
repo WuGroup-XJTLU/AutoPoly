@@ -52,17 +52,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   junction torsion, with a one-step look-ahead. Together with the next
   entries (junction torsions, caps, atom-level tests), the chain
   stiffness C(n) = <R^2(n)>/(n <l^2>) at the largest n (100 chains)
-  against 2.1.0: polyethylene 120 bonds 17.0 -> 7.2 (real C_inf 6.7),
-  polypropylene 14.0 -> 8.5 (about 6), PDMS 12.5 -> 6.1 (6.3), nylon-6
-  17.0 -> 7.5 (about 6), nylon-6,6 50 -> 8.1, BDO/HDI polyurethane
-  59 -> 8.2, polylactide 20.0 -> 5.5, PEO 6.6 -> 5.6. Polystyrene went
-  from 9.3 to 12.6 (real 9.5): gauche junctions often clash with its
-  phenyl rings, whose orientation in a repeat unit is fixed. The table is
-  in "Torsions inside the repeat units" in `docs/guides/mc-placement.md`.
-  Vinyl units whose gauche
-  conformers do not fit next to their neighbours (PMMA) stay rigid, as
-  before: their all-trans conformer alone would make a straight
-  crankshaft. `GeometryConfig(sample_backbone_torsions=False)` restores
+  against 2.1.0: polyethylene 120 bonds 17.0 -> 7.4 (real C_inf 6.7),
+  polypropylene 14.0 -> 7.8 (about 6), polystyrene 9.3 -> 7.2 (9.5),
+  PMMA 6.2 -> 10.1 (about 8), PDMS 12.5 -> 6.7 (6.3), nylon-6 17.0 -> 7.3
+  (about 6), nylon-6,6 50 -> 8.4, BDO/HDI polyurethane 59 -> 8.0,
+  polylactide 20.0 -> 5.1, PEO 6.6 -> 5.3. The table is in "Torsions
+  inside the repeat units" in `docs/guides/mc-placement.md`. Vinyl units
+  whose gauche conformers do not fit next to their neighbours
+  (polyisobutylene) stay rigid, as before: their all-trans conformer alone
+  would make a straight crankshaft. `GeometryConfig(sample_backbone_torsions=False)` restores
   rigid repeat units. Mirror images, backbone conformers and
   position-specific types (`_p<pos>`) combine (`<unit>_p<pos>_c<k>_T1`),
   for every force field including OpenFF.
@@ -108,24 +106,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   units; OPLS-AA, GAFF2, OpenFF) switched 15-30 of the 36 units to another
   conformer, and every system ran in LAMMPS.
 - **Repeat units are embedded with their neighbours as caps** (output
-  change for polymers whose repeat units join through a heteroatom, a
-  carbonyl carbon or a double-bonded carbon: polyethers, polyesters,
-  polyamides, polyurethanes, polycarbonates, polysiloxanes, polyenes, ...;
-  not for vinyl polymers) — each fragment was embedded and relaxed with a
+  change for every MC-grown or deterministically placed polymer with more
+  than one repeat unit) — each fragment was embedded and relaxed with a
   methyl group on every cut bond, and the open valence (the direction of
   the bond to the next repeat unit) came from it. So the junction angle
   was that of a methyl neighbour: Si-O-Si was 119 deg in PDMS (C-O-Si;
-  real and MMFF94 Si-O-Si about 142 deg), and an amide N was a pyramidal
-  amine N with C-N-C 113 deg instead of 121-123 deg. In PDMS this also
-  made the internal Si-O torsions trans in only 20% of the units against
-  67% at the junctions. Now the cap is the atom across the cut bond in the
-  chain, with its non-ring double-bond partners, saturated with hydrogens
-  (SiH3, OH, NH2, a formyl group for a carbonyl carbon, a vinyl group in a
-  polyene; a methyl group for an sp3 carbon, as before); a methyl group is
-  still used where MMFF94 has no parameters for the capped fragment. Si-O-Si
-  is now 140 deg, the nylon-6 junction C-N-C 123 deg and the aramid one
-  127 deg. Identical fragments with different neighbours (in copolymers)
-  are embedded separately.
+  real and MMFF94 Si-O-Si about 142 deg), an amide N was a pyramidal
+  amine N with C-N-C 113 deg instead of 121-123 deg, and the CH2 of a
+  vinyl polymer had the angle of a CH2 next to a methyl group, not next to
+  a substituted carbon. In PDMS this also made the internal Si-O torsions
+  trans in only 20% of the units against 67% at the junctions, and in
+  polystyrene gauche junctions clashed with the phenyl rings (85% of the
+  junctions trans, C(n) 12.6 against the real 9.5). Now the cap is the
+  atom across the cut bond in the chain with its other heavy neighbours
+  over non-ring bonds, each saturated with hydrogens (an ethyl group for a
+  polyethylene CH2, a tert-butyl group for the quaternary carbon of PMMA,
+  an acetyl group for a carbonyl carbon, SiMe2OH, a vinyl group in a
+  polyene; a phenyl substituent becomes a methyl group); a methyl group is
+  still used where MMFF94 has no parameters for the capped fragment.
+  Si-O-Si is now 142 deg, the nylon-6 junction C-N-C 122 deg, the aramid
+  one 127 deg, the CH2 angle 117 deg in polystyrene and 122 deg in PMMA
+  (as in the real polymer); polystyrene junctions are 58% trans (C 7.2),
+  and PMMA keeps its backbone conformer library (it used to stay rigid).
+  Identical fragments with different neighbours (in copolymers) are
+  embedded separately.
 - **MC chain growth tests atoms, not monomer spheres** (output change for
   MC-grown chains of long or bulky repeat units: polyurethanes,
   polyesters, polycarbonates, polystyrene, PMMA, ...) — besides the
@@ -138,9 +142,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   8.1, PC 10.3 -> 9.3. The atom-level test (0.65 times the van der Waals
   contact distance, every atom of the chain) is exact and is now the only
   one for repeat units with open-valence data; units without it still use
-  the spheres (`mc_intrachain_exclude_neighbors`). PMMA, whose junction
-  torsions stay uniform, gets more flexible (C 6.2 -> 4.4 at 63 bonds,
-  real about 8).
+  the spheres (`mc_intrachain_exclude_neighbors`).
+- **Faster MC chain growth** — the torsion-independent part of each
+  junction trial (alignment of the new repeat unit to the junction bond,
+  reference torsion) is computed once per placement and conformer, and
+  templates keep their derived data (junction sites, backbone neighbours,
+  radii); the atom-level test finds the exempt pairs without building a
+  lookup table. Same chains as before, bit for bit; with the changes
+  above, 20 PMMA 30-mers take 28 s instead of 94 s in 2.1.0.
 - **`mc_random` packs atoms instead of bounding spheres** (output change
   for every system packed with the default strategy) — `mc_random` placed
   each chain or molecule as a whole bounding sphere in a non-periodic box,

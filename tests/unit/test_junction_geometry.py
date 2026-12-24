@@ -205,11 +205,13 @@ class TestBuiltChainJunctions:
                 assert length == pytest.approx(
                     junction_bond_length(el[b], el[c]), abs=1e-3)
                 # every angle at a junction atom is near tetrahedral
-                # (all-sp3 backbones), never collinear or folded back
+                # (all-sp3 backbones), never collinear or folded back; a
+                # CH2 between two quaternary carbons opens to about
+                # 122 deg (PMMA)
                 for center, other in ((b, c), (c, b)):
                     for nb in neighbors[center] - {other}:
                         assert 100.0 < _angle(X[nb], X[center], X[other]) \
-                            < 120.0
+                            < 125.0
 
             # no overlapping atoms beyond 1-3 neighbors
             close = set()
@@ -320,14 +322,17 @@ class TestOpenValenceRecord:
         assert ends["first"]["left"] is None
         assert ends["last"]["right"] is None
 
-    @pytest.mark.parametrize("sequence", [PE, PEO, PMMA],
+    @pytest.mark.parametrize("sequence,largest",
+                             [(PE, 116.5), (PEO, 118.0), (PMMA, 125.0)],
                              ids=["pe", "peo", "pmma"])
-    def test_open_valences_from_relaxed_fragments(self, tmp_path, sequence):
+    def test_open_valences_from_relaxed_fragments(self, tmp_path, sequence,
+                                                  largest):
         """
         Every open valence makes a near-tetrahedral angle with each heavy
         neighbour of its (sp3) connection atom.  The capped fragments are
         relaxed with MMFF94: raw ETKDG angles reached 117.7 deg (PE) and
-        124 deg at PEO junctions, varying with the RDKit release.
+        124 deg at PEO junctions, varying with the RDKit release.  The CH2
+        of PMMA, between two quaternary carbons, opens to about 122 deg.
         """
         variants = _build(tmp_path, sequence, mc=False)["variants"]
         angles = []
@@ -344,4 +349,4 @@ class TestOpenValenceRecord:
                             angles.append(_angle(xyz[here] + np.asarray(vec),
                                                  xyz[here], xyz[nb]))
         assert angles
-        assert 105.0 < min(angles) and max(angles) < 116.5, angles
+        assert 105.0 < min(angles) and max(angles) < largest, angles

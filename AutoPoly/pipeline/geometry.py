@@ -201,11 +201,14 @@ class _CappedConformerGenerator(ConformerGenerator):
     removed bond pointed.  Here every open valence of a connection atom
     (atoms carrying the LEFT/RIGHT connection map numbers) is capped with a
     stand-in for the neighboring monomer's backbone atom -- that atom
-    (CAP_PROP) with its non-ring double-bond partners, saturated with
-    hydrogens: a methyl group for an sp3 carbon, SiH3, NH2, OH, a formyl
-    group for a carbonyl carbon (so an amide N is planar), a vinyl group
-    in a polyene; a methyl group where MMFF94 has no parameters for the
-    cap -- for the embedding, so the connection atom gets its proper
+    (CAP_PROP) with its other heavy neighbors over non-ring bonds, each
+    saturated with hydrogens: an ethyl group for a CH2 of polyethylene, a
+    tert-butyl group for the quaternary carbon of PMMA, an acetyl group for
+    a carbonyl carbon (so an amide N is planar), SiMe2OH at a siloxane O, a
+    vinyl group in a polyene; ring neighbors are left out (a phenyl
+    substituent becomes a methyl group), and a methyl group is used where
+    MMFF94 has no parameters for the capped fragment -- for the embedding,
+    so the connection atom gets its proper
     tetrahedral/trigonal geometry and the side groups are embedded away
     from the neighbor; the caps are then dropped again and the cap
     directions kept as the atom property OPEN_VALENCE_PROP.
@@ -320,8 +323,8 @@ class _CappedConformerGenerator(ConformerGenerator):
         """
         Cap of each site, (atomic number, ((atomic number, bond order),
         ...)): the neighboring repeat unit's atom across the cut bond with
-        its non-ring double-bond partners (CAP_PROP) for a single open
-        valence, else a methyl group.
+        its other heavy neighbors over non-ring bonds (CAP_PROP) for a
+        single open valence, else a methyl group.
         """
         specs = []
         for idx, n_open in sites:
@@ -374,10 +377,10 @@ class _CappedConformerGenerator(ConformerGenerator):
         methyl = [self.METHYL_CAP] * len(sites)
         capped = None
         if specs != methyl:
-            # the neighboring atom sets the angle at the connection atom
-            # (Si-O-Si 140 deg in PDMS, against 119 deg for C-O-Si; a
-            # planar amide N); kept only where MMFF94 covers it, else
-            # methyl caps as before
+            # the neighboring atom and its substituents set the angle at
+            # the connection atom (Si-O-Si 142 deg in PDMS, against 119 deg
+            # for C-O-Si; a planar amide N; 122 deg at the CH2 of PMMA);
+            # kept only where MMFF94 covers it, else methyl caps
             try:
                 capped, caps = self._cap(mol, sites, specs)
             except Exception:
