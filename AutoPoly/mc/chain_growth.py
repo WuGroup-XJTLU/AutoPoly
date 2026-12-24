@@ -555,6 +555,10 @@ JUNCTION_TRIALS_PER_VISIT = 200
 #: Backtrack budget of junction MC growth, per monomer of the chain.
 MAX_BACKTRACKS_PER_MONOMER = 10
 
+#: Trials for the next monomer that a placement must leave room for
+#: (look-ahead of growth with conformer alternatives).
+LOOKAHEAD_TRIALS = 100
+
 #: Junction torsions (deg) tried in order by deterministic placement:
 #: trans first, then the gauche pair, then the remaining staggered/eclipsed
 #: values when the side groups clash, then a 5 deg grid (nearest to trans
@@ -860,6 +864,9 @@ class ChainGrowthMC:
         self.contact_scale = contact_scale
         self.templates: Dict[str, MonomerTemplate] = {}
         self._chain_atoms: Optional[_ChainAtoms] = None
+        # growth budgets (module defaults; lowered for quick test chains)
+        self.lookahead_trials = LOOKAHEAD_TRIALS
+        self.max_backtracks_per_monomer = MAX_BACKTRACKS_PER_MONOMER
 
     def load_monomer_template(self, lt_file: str) -> MonomerTemplate:
         """
@@ -1070,7 +1077,9 @@ class ChainGrowthMC:
         self,
         templates: List[MonomerTemplate],
         chain_id: int = 0,
-        start_position: Optional[np.ndarray] = None
+        start_position: Optional[np.ndarray] = None,
+        alternatives: Optional[List[Optional[
+            Tuple[List[MonomerTemplate], List[float]]]]] = None,
     ) -> List[MonomerPlacement]:
         """
         Build a polymer chain from pre-built monomer templates.
@@ -1084,6 +1093,17 @@ class ChainGrowthMC:
             templates: MonomerTemplate for each monomer in sequence
             chain_id: Unique identifier for this chain
             start_position: Starting position (default: origin)
+            alternatives: Optional, per position, None or (templates,
+                weights): conformations of that position's monomer (same
+                atoms in the same order).  Every placement trial there
+                draws one of them with these probabilities, together with
+                its junction torsion; the placement records the template
+                drawn.  Positions without alternatives use ``templates``.
+                With alternatives, a junction placement is accepted only
+                if the next monomer then fits in one of LOOKAHEAD_TRIALS
+                trials: the first trial that fits favours conformations
+                with wide torsion windows, and in crowded chains (PMMA)
+                those were dead ends for the next monomer.
 
         Returns:
             List of MonomerPlacement objects for each placed monomer
@@ -1097,25 +1117,34 @@ class ChainGrowthMC:
         placements = []
         # atom-level bookkeeping of this chain (templates with junction data)
         self._chain_atoms = _ChainAtoms(self.contact_scale)
-        backtracks_left = MAX_BACKTRACKS_PER_MONOMER * len(templates)
+        backtracks_left = self.max_backtracks_per_monomer * len(templates)
 
         i = 0
         while i < len(templates):
             template = templates[i]
+            choices = alternatives[i] if alternatives is not None else None
             monomer_radius = self._estimate_monomer_radius(template)
 
             placement = None
 
             if i == 0:
                 # First monomer: random orientation at start position
+                if choices is not None:
+                    template = choices[0][self._draw(choices[1])]
+                    monomer_radius = self._estimate_monomer_radius(template)
                 placement = self._place_first_monomer(
                     template, start_position, chain_id, monomer_radius
                 )
             else:
                 # Subsequent monomers: align to previous
                 prev_placement = placements[-1]
+                ahead = None
+                if alternatives is not None and i + 1 < len(templates):
+                    ahead = (alternatives[i + 1]
+                             or ([templates[i + 1]], [1.0]))
                 placement = self._place_subsequent_monomer(
-                    template, prev_placement, i, chain_id, monomer_radius
+                    template, prev_placement, i, chain_id, monomer_radius,
+                    choices=choices, ahead=ahead,
                 )
 
             if placement is None:
@@ -1194,18 +1223,32 @@ class ChainGrowthMC:
 
         return None
 
+    def _draw(self, weights: List[float]) -> int:
+        """Index drawn with probabilities proportional to ``weights``."""
+        cumulative = np.cumsum(weights)
+        u = self.rng.uniform(0, cumulative[-1])
+        return min(int(np.searchsorted(cumulative, u, side="right")),
+                   len(weights) - 1)
+
     def _place_subsequent_monomer(
         self,
         template: MonomerTemplate,
         prev_placement: MonomerPlacement,
         monomer_index: int,
         chain_id: int,
-        radius: float
+        radius: float,
+        choices: Optional[Tuple[List[MonomerTemplate], List[float]]] = None,
+        ahead: Optional[Tuple[List[MonomerTemplate], List[float]]] = None,
     ) -> Optional[MonomerPlacement]:
-        """Place a subsequent monomer aligned to the previous one."""
+        """
+        Place a subsequent monomer aligned to the previous one (``choices``:
+        conformations drawn per trial; ``ahead``: those of the next
+        monomer, which must still fit; junction growth only).
+        """
         if junction_ready(prev_placement.template, template):
             return self._place_junction_monomer(
-                template, prev_placement, monomer_index, chain_id, radius
+                template, prev_placement, monomer_index, chain_id, radius,
+                choices=choices, ahead=ahead,
             )
 
         if prev_placement.world_right_conn is None:
@@ -1319,19 +1362,75 @@ class ChainGrowthMC:
                 exclude_ids.add(chain_id * 10000 + neighbor_idx)
         return exclude_ids
 
+    def _junction_fit(self, prev: MonomerTemplate, prev_rotation: np.ndarray,
+                      prev_translation: np.ndarray, template: MonomerTemplate,
+                      coords: np.ndarray, radius: float, torsion: float,
+                      junction: Tuple[int, int], exclude_ids: set):
+        """
+        (R, t, world coordinates, center) of ``template`` joined to ``prev``
+        at ``torsion`` if it passes the bounds, monomer-sphere and
+        atom-level overlap tests, else None.
+        """
+        R, translation = junction_transform(
+            prev, prev_rotation, prev_translation, template, torsion)
+        world_coords = self._transform_coords(coords, R, translation)
+        monomer_center = np.mean(world_coords, axis=0)
+        if not self.collision_detector.check_bounds(monomer_center, radius):
+            return None
+        if self.collision_detector.check_collision(
+            monomer_center, radius, exclude_ids=exclude_ids
+        ):
+            return None
+        if self._chain_atoms.worst_overlap(template, world_coords,
+                                           junction) < 1.0:
+            return None
+        return R, translation, world_coords, monomer_center
+
+    def _options(self, choices) -> List[Tuple[MonomerTemplate, np.ndarray, float]]:
+        """(template, local coordinates, sphere radius) per alternative."""
+        return [(t, t.get_all_coords(), self._estimate_monomer_radius(t))
+                for t in choices[0]]
+
+    def _leaves_room(self, template: MonomerTemplate, R: np.ndarray,
+                     translation: np.ndarray, monomer_index: int,
+                     chain_id: int, ahead) -> bool:
+        """
+        Whether the next monomer (one of ``ahead``) fits after ``template``
+        has been placed at (R, translation) -- the placement must already
+        be added to the chain atoms and the collision detector.
+        """
+        options = self._options(ahead)
+        if not junction_ready(template, options[0][0]):
+            return True
+        junction = (self._chain_atoms.offsets[-1]
+                    + template.junction_site("right")[0],
+                    options[0][0].junction_site("left")[0])
+        exclude_ids = self._neighbor_exclusions(monomer_index + 1, chain_id)
+        for _ in range(self.lookahead_trials):
+            nxt, coords, radius = options[self._draw(ahead[1])]
+            torsion = self.rng.uniform(0, 2 * np.pi)
+            if self._junction_fit(template, R, translation, nxt, coords,
+                                  radius, torsion, junction,
+                                  exclude_ids) is not None:
+                return True
+        return False
+
     def _place_junction_monomer(
         self,
         template: MonomerTemplate,
         prev_placement: MonomerPlacement,
         monomer_index: int,
         chain_id: int,
-        radius: float
+        radius: float,
+        choices: Optional[Tuple[List[MonomerTemplate], List[float]]] = None,
+        ahead: Optional[Tuple[List[MonomerTemplate], List[float]]] = None,
     ) -> Optional[MonomerPlacement]:
         """
         Place a monomer across a chemically oriented junction bond (both
-        templates carry junction data): only the junction torsion is
-        sampled; the trial must pass the bounds, monomer-sphere and
-        atom-level overlap tests.
+        templates carry junction data): the junction torsion is sampled
+        (and, with ``choices``, the conformation of the monomer); the trial
+        must pass the bounds, monomer-sphere and atom-level overlap tests,
+        and with ``ahead`` leave room for the next monomer.
         """
         prev = prev_placement.template
         chain = self._chain_atoms
@@ -1343,29 +1442,29 @@ class ChainGrowthMC:
                     template.junction_site("left")[0])
         exclude_ids = self._neighbor_exclusions(monomer_index, chain_id)
         coords = template.get_all_coords()
+        if choices is not None:
+            options = self._options(choices)
         trials = min(self.max_attempts, JUNCTION_TRIALS_PER_VISIT)
+        mon_id = chain_id * 10000 + monomer_index
 
         for attempt in range(trials):
+            if choices is not None:
+                template, coords, radius = options[self._draw(choices[1])]
             torsion = self.rng.uniform(0, 2 * np.pi)
-            R, translation = junction_transform(
+            fit = self._junction_fit(
                 prev, prev_placement.rotation_matrix, prev_placement.position,
-                template, torsion,
-            )
-            world_coords = self._transform_coords(coords, R, translation)
-            monomer_center = np.mean(world_coords, axis=0)
+                template, coords, radius, torsion, junction, exclude_ids)
+            if fit is None:
+                continue
+            R, translation, world_coords, monomer_center = fit
 
-            if not self.collision_detector.check_bounds(monomer_center, radius):
-                continue
-            if self.collision_detector.check_collision(
-                monomer_center, radius, exclude_ids=exclude_ids
-            ):
-                continue
-            if chain.worst_overlap(template, world_coords, junction) < 1.0:
-                continue
-
-            mon_id = chain_id * 10000 + monomer_index
             self.collision_detector.add_monomer(mon_id, monomer_center, radius)
             chain.add(template, world_coords, junction)
+            if ahead is not None and not self._leaves_room(
+                    template, R, translation, monomer_index, chain_id, ahead):
+                chain.pop()
+                self.collision_detector.remove_monomer(mon_id)
+                continue
             logger.debug(
                 f"Chain {chain_id} monomer {monomer_index}: placed after "
                 f"{attempt + 1} attempts, junction torsion = "

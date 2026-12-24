@@ -12,7 +12,8 @@ The artifact stores:
 - one chain graph per distinct polymer model (mapped SMILES + atom count),
 - one entry per unique monomer variant (atoms with chain atom-map numbers,
   bonds, connection atoms, coordinates; plus mirrored _T1 stereochemistry
-  variants),
+  variants, and for MC chain growth the backbone conformers of middle
+  variants, "<name>_c<k>" with "conformer_of" and "conformer"),
 - one entry per built chain with per-monomer placements (rotation +
   translation), either from MC self-avoiding chain growth, deterministic
   fallback, or circular ring placement,
@@ -36,6 +37,7 @@ Created on 2026-07-30
 @author: zwu
 """
 import json
+import zlib
 from dataclasses import dataclass, asdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -62,6 +64,7 @@ from ..mc.chain_growth import (
     junction_transform,
     rotation_matrix_to_axis_angle,
 )
+from .backbone_conformers import backbone_path, conformer_library
 from ..monomers.monomer_generator import (
     GEOM_MAP_PROP,
     LEFT_CONN_MAP,
@@ -469,6 +472,31 @@ def _open_valence_record(mol: Chem.Mol, variant_type: str, conn_left: int,
     return {"left": left, "right": right}
 
 
+def variant_root(variants: Dict[str, Any], name: str) -> str:
+    """
+    The variant whose chemistry (atoms and map numbers) ``name`` shares:
+    follows "t1_variant_of" (mirror images) and "conformer_of" (backbone
+    conformers) until neither is set.
+    """
+    seen = {name}
+    while True:
+        entry = variants[name]
+        parent = entry.get("t1_variant_of") or entry.get("conformer_of")
+        if not parent or parent in seen:
+            return name
+        seen.add(parent)
+        name = parent
+
+
+def conformer_index(variants: Dict[str, Any], name: str) -> Optional[int]:
+    """Backbone conformer number k of a "<base>_c<k>[_T1]" variant, else None."""
+    entry = variants[name]
+    info = entry.get("conformer")
+    if info is None and entry.get("t1_variant_of"):
+        info = variants[entry["t1_variant_of"]].get("conformer")
+    return None if info is None else int(info["index"])
+
+
 @dataclass
 class GeometryConfig:
     """
@@ -496,6 +524,13 @@ class GeometryConfig:
             keeps the legacy global NumPy RNG path.
         conformer_seed: Optional RDKit ETKDG randomSeed for conformer
             embedding. None keeps the historical default of 42.
+        sample_backbone_torsions: MC chain growth also samples the
+            rotatable backbone torsions inside the repeat units
+            (trans/gauche, from a library of up to 8 conformers per
+            repeat unit, each written as its own variant; see
+            pipeline/backbone_conformers.py).  False keeps every repeat
+            unit rigid in its embedded conformation (backbone torsions
+            anti), the earlier behaviour.
     """
     use_mc_chain_growth: bool = True
     mc_max_attempts: int = 10000
@@ -507,6 +542,7 @@ class GeometryConfig:
     rotate: float = 90.0
     rng_seed: Optional[int] = None
     conformer_seed: Optional[int] = None
+    sample_backbone_torsions: bool = True
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -811,7 +847,12 @@ class GeometryBuilder:
             position_variants, topology, base_name
         )
 
-        # 5. Serialize unique variants (plus mirrored _T1 variants)
+        # 5. Serialize unique variants (plus mirrored _T1 variants), and
+        #    the backbone conformers of middle variants for MC growth
+        sample_torsions = (topology != "ring"
+                           and self.config.use_mc_chain_growth
+                           and getattr(self.config, "sample_backbone_torsions",
+                                       False))
         for variant in unique.values():
             name = self._variant_filename(variant, base_name)
             variants[name] = self._serialize_variant(variant, name, model_id)
@@ -819,6 +860,8 @@ class GeometryBuilder:
             variants[t1_name] = self._serialize_variant(
                 variant, t1_name, model_id, t1_of=name
             )
+            if sample_torsions and variant.variant_type == "middle":
+                self._add_backbone_conformers(name, variants, chain_mol)
 
         # 6. Per-chain placements
         for chain_idx, chain_smiles in enumerate(model.sequenceSet):
@@ -1007,6 +1050,179 @@ class GeometryBuilder:
             record["open_valence"] = open_valence
         return record
 
+    def _add_backbone_conformers(self, name: str, variants: Dict[str, Any],
+                                 chain_mol: Chem.Mol) -> None:
+        """
+        Add the backbone conformer library of middle variant ``name``:
+        variants "<name>_c<k>" (k = 1, 2, ...) and their mirrors
+        "<name>_c<k>_T1", with the same atoms, map numbers and bonds as
+        ``name``.  A conformer record carries "conformer_of" (its base
+        variant: ``name``, or "<name>_T1" for a mirror) and "conformer"
+        (index, weight, torsion values).
+        """
+        record = variants[name]
+        valence = record.get("open_valence") or {}
+        conn = record["connection_atoms"]
+        if valence.get("left") is None or valence.get("right") is None:
+            return
+        rotatable = self._rotatable_backbone_bonds(record, chain_mol)
+        library = conformer_library(
+            [a["element"] for a in record["atoms"]],
+            np.array([a["coords"] for a in record["atoms"]], dtype=float),
+            record["bonds"], conn["left"], conn["right"],
+            valence["left"], valence["right"], rotatable,
+            seed=(self._effective_conformer_seed(),
+                  zlib.crc32(name.encode())),
+        )
+        members: Dict[str, Dict[str, Any]] = {}
+        for k, conformer in enumerate(library, start=1):
+            info = {"index": k, "weight": conformer.weight,
+                    "torsions": list(conformer.torsions)}
+            cname = f"{name}_c{k}"
+            entry = dict(
+                record,
+                atoms=[dict(a, coords=[float(x) for x in xyz])
+                       for a, xyz in zip(record["atoms"], conformer.coords)],
+                open_valence={
+                    "left": [float(x) for x in conformer.left_valence],
+                    "right": [float(x) for x in conformer.right_valence],
+                },
+                conformer_of=name,
+                conformer=info,
+            )
+            members[cname] = entry
+            flip = np.array([1.0, 1.0, -1.0])
+            members[f"{cname}_T1"] = dict(
+                entry,
+                atoms=[dict(a, coords=[float(x) for x in
+                                       np.asarray(a["coords"]) * flip])
+                       for a in entry["atoms"]],
+                open_valence={side: [float(x) for x in np.asarray(v) * flip]
+                              for side, v in entry["open_valence"].items()},
+                t1_variant_of=cname,
+                conformer_of=f"{name}_T1",
+                conformer=dict(info, torsions=[-t for t in info["torsions"]]),
+            )
+        if members and self._library_coils(name, variants, members):
+            variants.update(members)
+
+    #: Monomers of the pilot chain that checks a library with crankshaft
+    #: members (see _library_coils).
+    PILOT_MONOMERS = 16
+    #: Pilot chains tried before a library counts as unusable.
+    PILOT_ATTEMPTS = 3
+    #: Growth budgets of a pilot chain (torsion trials per visit,
+    #: look-ahead trials, backtracks per monomer): a library whose bending
+    #: members do not fit is found without the full budgets of real chains.
+    PILOT_BUDGET = (100, 50, 2)
+
+    def _library_coils(self, name: str, variants: Dict[str, Any],
+                       members: Dict[str, Dict[str, Any]]) -> bool:
+        """
+        Whether chains grown from the conformer library of middle variant
+        ``name`` can coil.
+
+        A member whose open valences are antiparallel (the all-trans
+        conformer of a vinyl-type unit) is a crankshaft: a chain of such
+        units is straight whatever its junction torsions, which is why the
+        base variant has one torsion at COIL_TORSION instead.  Such a
+        library coils only through its other members (gauche), and in
+        crowded backbones those never fit next to their neighbours (PMMA:
+        every unit of the grown chains was all-trans, and the chains came
+        out about three times as long as before).  So a pilot chain of
+        PILOT_MONOMERS units (randomly mixed with the mirror image) is
+        grown from the library, with the small PILOT_BUDGET: if bending
+        members fill less than a quarter of their share of the library at
+        its interior positions (the first unit is drawn freely, the last
+        has no look-ahead), or no pilot chain grows, the library is
+        dropped and the base variant is used.
+        """
+        own = [c for c, e in members.items() if not e.get("t1_variant_of")]
+        cos_limit = _CappedConformerGenerator.ANTIPARALLEL_COS
+        bends = {}
+        for c, e in members.items():
+            left = np.asarray(e["open_valence"]["left"])
+            right = np.asarray(e["open_valence"]["right"])
+            bends[c] = float(np.dot(left, right)) >= cos_limit
+        if all(bends[c] for c in own):
+            return True
+        weights = [members[c]["conformer"]["weight"] for c in own]
+        share = sum(w for c, w in zip(own, weights) if bends[c])
+
+        def choices(suffix: str):
+            return ([self._template_from_variant(c + suffix, members[c + suffix])
+                     for c in own], weights)
+
+        options = {"": choices(""), "_T1": choices("_T1")}
+        base = self._template_from_variant(name, variants[name])
+        rng = np.random.default_rng(
+            (self._effective_conformer_seed(), zlib.crc32(name.encode()), 1))
+        n = self.PILOT_MONOMERS
+        half = n * (2.0 * float(np.max(np.linalg.norm(
+            base.get_all_coords() - base.get_center(), axis=1))) + 2.0)
+        for _ in range(self.PILOT_ATTEMPTS):
+            mirror = rng.random(n) < 0.5
+            alternatives = [options["_T1" if m else ""] for m in mirror]
+            trials, lookahead, backtracks = self.PILOT_BUDGET
+            growth = ChainGrowthMC(
+                CollisionDetector(((-half, half),) * 3, cell_size=5.0),
+                trials,
+                intrachain_exclude_neighbors=(
+                    self.config.mc_intrachain_exclude_neighbors),
+                rng=rng,
+            )
+            growth.lookahead_trials = lookahead
+            growth.max_backtracks_per_monomer = backtracks
+            try:
+                placed = growth.grow_chain_from_templates(
+                    [base] * n, alternatives=alternatives)
+            except RuntimeError:
+                continue
+            interior = placed[1:-1]
+            used = sum(bends[p.template.monomer_name]
+                       for p in interior) / len(interior)
+            if used >= share / 4:
+                return True
+            logger.info(
+                f"{name}: backbone conformers that bend the chain fill "
+                f"{used:.0%} of a pilot chain (library share {share:.0%}); "
+                "the repeat unit is kept rigid (base conformation)")
+            return False
+        logger.info(f"{name}: no pilot chain grew from its backbone "
+                    "conformers; the repeat unit is kept rigid")
+        return False
+
+    @staticmethod
+    def _rotatable_backbone_bonds(record: Dict[str, Any],
+                                  chain_mol: Chem.Mol) -> List[Tuple[int, int]]:
+        """
+        Single, acyclic bonds between two sp3 atoms on the path between a
+        middle variant's connection atoms, as (a, b) variant atom indices
+        with ``a`` nearer the left connection atom; the bond types and
+        hybridizations are those of the whole chain.
+        """
+        conn = record["connection_atoms"]
+        atoms = record["atoms"]
+        path = backbone_path(len(atoms), record["bonds"],
+                             conn["left"], conn["right"])
+        chain_atom = {a.GetAtomMapNum(): a for a in chain_mol.GetAtoms()}
+        sp3 = Chem.rdchem.HybridizationType.SP3
+        rotatable = []
+        for a, b in zip(path, path[1:]):
+            atom_a = chain_atom.get(atoms[a]["map_num"])
+            atom_b = chain_atom.get(atoms[b]["map_num"])
+            if atom_a is None or atom_b is None:
+                continue
+            bond = chain_mol.GetBondBetweenAtoms(atom_a.GetIdx(),
+                                                 atom_b.GetIdx())
+            if (bond is None or bond.GetBondType() != Chem.BondType.SINGLE
+                    or bond.IsInRing()):
+                continue
+            if atom_a.GetHybridization() == sp3 and \
+                    atom_b.GetHybridization() == sp3:
+                rotatable.append((a, b))
+        return rotatable
+
     # ------------------------------------------------------------------
     # Chain placements
     # ------------------------------------------------------------------
@@ -1119,9 +1335,10 @@ class GeometryBuilder:
     ) -> List[Dict[str, Any]]:
         """
         MC self-avoiding chain growth with retries and deterministic fallback
-        (same policy and warnings as the legacy workflow).
+        (same policy and warnings as the legacy workflow).  Repeat units
+        with backbone conformers are grown drawing from them; if all those
+        attempts fail, the chain is grown from rigid repeat units first.
         """
-        cfg = self.config
         n = len(position_names)
         estimated_chain_length = n**0.6 * 4.0
         box_size = max(
@@ -1132,6 +1349,7 @@ class GeometryBuilder:
             self._template_from_variant(name, variants[name])
             for name in position_names
         ]
+        alternatives = self._conformer_alternatives(position_names, variants)
         # The growth box only keeps the walk finite (stage 3 packs the
         # finished chain by its own radius).  Real junction geometry makes
         # chains larger than the n**0.6 estimate, so never let the box be
@@ -1145,6 +1363,37 @@ class GeometryBuilder:
         half_box = max(box_size / 2, reach)
         box_bounds = ((-half_box, half_box),) * 3
 
+        # with backbone conformers first; if those chains all fail, rigid
+        # repeat units (as without torsion sampling)
+        rounds = [alternatives, None] if alternatives is not None else [None]
+        for k, choices in enumerate(rounds):
+            placements = self._grow_mc(templates, choices, box_bounds,
+                                       chain_idx)
+            if placements is not None:
+                return placements
+            if k + 1 < len(rounds):
+                logger.warning(
+                    f"MC chain growth failed for chain {chain_idx} with "
+                    "sampled backbone torsions; growing it from rigid "
+                    "repeat units instead"
+                )
+
+        logger.warning(
+            "=" * 70 + "\n"
+            "WARNING: MC chain growth failed for chain %d after %d attempts.\n"
+            "Falling back to DETERMINISTIC placement. The resulting chain\n"
+            "coordinates are a crude linear/grid arrangement that may contain\n"
+            "atomic clashes — inspect the output system.data before running MD,\n"
+            "or increase the box size / mc_max_attempts and regenerate.\n"
+            + "=" * 70,
+            chain_idx, MAX_CHAIN_RETRIES,
+        )
+        return self._deterministic_placements(position_names, variants)
+
+    def _grow_mc(self, templates: List[MonomerTemplate], alternatives,
+                 box_bounds, chain_idx: int) -> Optional[List[Dict[str, Any]]]:
+        """Placements of MAX_CHAIN_RETRIES MC growth attempts, or None."""
+        cfg = self.config
         for retry in range(MAX_CHAIN_RETRIES):
             collision_detector = CollisionDetector(box_bounds, cell_size=5.0)
             chain_mc = ChainGrowthMC(
@@ -1157,7 +1406,7 @@ class GeometryBuilder:
             )
             try:
                 mc_placements = chain_mc.grow_chain_from_templates(
-                    templates, chain_id=chain_idx
+                    templates, chain_id=chain_idx, alternatives=alternatives
                 )
                 return [
                     self._placement(
@@ -1175,18 +1424,36 @@ class GeometryBuilder:
                     f"MC chain growth attempt {retry + 1}/{MAX_CHAIN_RETRIES} "
                     f"failed for chain {chain_idx}: {e}"
                 )
+        return None
 
-        logger.warning(
-            "=" * 70 + "\n"
-            "WARNING: MC chain growth failed for chain %d after %d attempts.\n"
-            "Falling back to DETERMINISTIC placement. The resulting chain\n"
-            "coordinates are a crude linear/grid arrangement that may contain\n"
-            "atomic clashes — inspect the output system.data before running MD,\n"
-            "or increase the box size / mc_max_attempts and regenerate.\n"
-            + "=" * 70,
-            chain_idx, MAX_CHAIN_RETRIES,
-        )
-        return self._deterministic_placements(position_names, variants)
+    def _conformer_alternatives(self, position_names: List[str],
+                                variants: Dict[str, Any]):
+        """
+        Per position, the backbone conformers chain growth draws from
+        (templates, weights), or None where the variant has none; None
+        when no position has any.
+        """
+        library: Dict[str, List[Tuple[str, float]]] = {}
+        for cname, entry in variants.items():
+            if entry.get("conformer_of"):
+                library.setdefault(entry["conformer_of"], []).append(
+                    (cname, float(entry["conformer"]["weight"])))
+        if not any(name in library for name in position_names):
+            return None
+        templates: Dict[str, MonomerTemplate] = {}
+        alternatives = []
+        for name in position_names:
+            members = library.get(name)
+            if not members:
+                alternatives.append(None)
+                continue
+            for cname, _ in members:
+                if cname not in templates:
+                    templates[cname] = self._template_from_variant(
+                        cname, variants[cname])
+            alternatives.append(([templates[c] for c, _ in members],
+                                 [w for _, w in members]))
+        return alternatives
 
     @staticmethod
     def _template_from_variant(name: str, record: Dict[str, Any]) -> MonomerTemplate:

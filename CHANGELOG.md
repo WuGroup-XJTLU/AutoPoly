@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the force-field file (their rules also override the force field's for
   the same atom types). See "Missing bonded parameters" in
   `docs/guides/force-fields.md`.
+- **`GeometryConfig.sample_backbone_torsions`** (default True): MC chain
+  growth samples the backbone torsions inside the repeat units (see
+  Changed and "Torsions inside the repeat units" in
+  `docs/guides/mc-placement.md`).
 - **`seed=` for bead-spring models** (`BeadSpringPolymer`,
   `BeadSpringPolymer.kremer_grest`, `BeadSpringSystem`): the SAW,
   geometric and MC configurations and the CG filler placement draw from
@@ -23,6 +27,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **MC chain growth samples the torsions inside the repeat units**
+  (output change for MC-grown chains whose middle repeat units have a
+  rotatable sp3-sp3 backbone bond: PE, PP, PS, PVC, PEO, PDMS, nylons,
+  polyesters, polyurethanes, ...) — a repeat unit was placed as a rigid
+  body with its backbone torsions anti, so only the junction torsions
+  were sampled and long repeat units were straight rods: nylon-6 and
+  polyurethane chains came out two to three times too extended, and at
+  melt density atom-level packing rejected them for spanning more than
+  twice the box. Every middle repeat unit now gets a library of up to 8
+  backbone conformers (each rotatable sp3-sp3 backbone torsion trans with
+  probability 1/2, gauche+/- with 1/4 each; amide, ester, conjugated and
+  ring bonds keep their value), written as variants `<unit>_c<k>` with the
+  unit's atoms, types and charges, and growth draws one with every
+  junction torsion, with a one-step look-ahead. RMS end-to-end distances
+  (20 chains): nylon-6 20-mers 70 -> 37 A, BDO/HDI polyurethane 10-mers
+  129 -> 48 A, PE 60-mers 69 -> 33 A, PET 12-mers 55 -> 42 A. Vinyl units
+  whose gauche conformers do not fit next to their neighbours (PMMA) stay
+  rigid, as before: their all-trans conformer alone would make a straight
+  crankshaft. `GeometryConfig(sample_backbone_torsions=False)` restores
+  rigid repeat units. Stage 2 writes `.lt` files only for the conformers
+  the chains use; mirror images, backbone conformers and position-specific
+  types (`_p<pos>`) combine (`<unit>_p<pos>_c<k>_T1`), for every force
+  field including OpenFF.
 - **Angles without force-field parameters are an error** (OPLS-AA, L-OPLS,
   GAFF, GAFF2, DREIDING, COMPASS): moltemplate leaves such an angle out of
   `system.data`, and AutoPoly only warned, so the structure lost its
