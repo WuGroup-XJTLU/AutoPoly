@@ -276,8 +276,11 @@ Every region takes `apply_to` — `"film"` (default), `"substrate"`, or
 apply in order; every removal is logged.
 
 Subtract is strategy-agnostic: it also works with plain `mc_random` melts
-(`generate(..., subtract=[Cylinder(...)])` → nanopore). The `grid` strategy
-rejects it.
+(`generate(..., subtract=[Cylinder(...)])` → nanopore). The `mc_random` box
+is periodic, so a chain can cross a box face; its center is wrapped into the
+box, and with `conservative=True` an instance is removed if any of its atoms
+(wrapped into the box) lies in the region. The `grid` strategy rejects it,
+and so do systems with nanoparticle fillers.
 
 ## What subtract does *not* do
 

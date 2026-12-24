@@ -193,14 +193,20 @@ def test_strategy_selection_and_conflicts(tmp_path):
                  strategy="grid", run_moltemplate=False)
 
 
-def test_legacy_strategies_reject_inorganic_units(tmp_path):
+def test_grid_rejects_inorganic_units_mc_random_places_them(tmp_path):
     np_ = Nanoparticle(material="SiO2", radius=8.0)
     project, res = _gen(tmp_path, [np_], chains=2)
     lib = UnitLibrary.load(project / "build" / "oplsaa")
-    for name in ("mc_random", "grid"):
-        ctx = PackingContext(units=lib, box=BoxSpec(requested_box_size=80.0))
-        with pytest.raises(ValidationError, match="cannot place inorganic"):
-            get_strategy(name).place(ctx)
+    ctx = PackingContext(units=lib, box=BoxSpec(requested_box_size=80.0),
+                         rng_seed=3)
+    with pytest.raises(ValidationError, match="cannot place inorganic"):
+        get_strategy("grid").place(ctx)
+    # "mc_random" is the nanocomposite engine under another name
+    a = get_strategy("mc_random").place(ctx)
+    b = get_strategy("nanocomposite_mc").place(ctx)
+    assert [r.lt_command for r in a.records] == \
+        [r.lt_command for r in b.records]
+    assert a.records[0].unit_id == lib.filler_units[0].id
 
 
 def test_packing_config_validation():

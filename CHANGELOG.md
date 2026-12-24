@@ -50,6 +50,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the chains use; mirror images, backbone conformers and position-specific
   types (`_p<pos>`) combine (`<unit>_p<pos>_c<k>_T1`), for every force
   field including OpenFF.
+- **`mc_random` packs atoms instead of bounding spheres** (output change
+  for every system packed with the default strategy) — `mc_random` placed
+  each chain or molecule as a whole bounding sphere in a non-periodic box,
+  clear of all other spheres, with a grid fallback, so coils could not
+  interpenetrate: in a benchmark of PE, PS, PMMA, nylon-6, PC and
+  polyurethane melts (8-10 MC-grown chains, 1350-4820 atoms) it failed
+  every box from 0.2 to 0.6 g/cm^3, and its own auto-sized box, with
+  "fallback grid is full" (it also crashed with numpy's `high - low < 0`
+  for a sphere wider than half the box). It now runs the atom-level
+  engine of the nanocomposite strategy (`"nanocomposite_mc"` is the same
+  engine under another name): each instance gets a random orientation and
+  position in a periodic box, its atoms keep 1.7 A (1.2 A for hydrogen)
+  from the atoms of the other instances (minimum image), chains that do
+  not fit as rigid bodies are regrown in the box around the others, the
+  clearances are verified exactly, and an instance that cannot be placed
+  is a `PackingError`, never a fallback to overlapping positions. The
+  same benchmark placed 29 of the 30 boxes, in 0.2-4.6 s, without a
+  contact (polyurethane at 0.6 g/cm^3 failed with a `PackingError`).
+  - The box is sized by mass, at `NanocompositePacking.initial_density`
+    (default 0.35 g/cm^3; set it with `packing=NanocompositePacking(...)`),
+    unless `box_size`/`box_dims` is given; an explicit `monomer_density`
+    only enlarges it, as before (the larger estimate wins; 0.085
+    monomers/A^3 is about 4 g/cm^3 for PE). `monomer_density` and
+    `mc_max_attempts` of `generate()`/`BoxPacker` now default to None, the
+    strategy's default; `on_substrate` keeps 0.085 monomers/A^3 and 10000
+    attempts, and an explicit `mc_max_attempts` sets
+    `NanocompositePacking.max_attempts`.
+  - `subtract=` removes whole instances by their centroid as before;
+    `conservative=True` regions now test every atom, wrapped into the box,
+    so atoms that cross a periodic boundary are seen where they are.
+  - Chains more than twice as wide as the box are placed or regrown
+    instead of refused (`nanocomposite_mc` too; not with
+    `matrix_placement="rigid"`). Boxes that would need more than 2^27
+    collision voxels use coarser voxels (still conservative).
+  - `system.data` lists the instances in unit order (`nanocomposite_mc`
+    wrote the matrix largest instance first).
+  - Hand-made `UnitLibrary` manifests without the stage-2 coordinate files
+    cannot be packed by `mc_random` (use `grid`). `compute_auto_box_size`,
+    `emit_lt_command` and `unit_role` moved from
+    `AutoPoly.packing.random_mc` to `AutoPoly.packing.on_substrate`.
 - **Angles without force-field parameters are an error** (OPLS-AA, L-OPLS,
   GAFF, GAFF2, DREIDING, COMPASS): moltemplate leaves such an angle out of
   `system.data`, and AutoPoly only warned, so the structure lost its
@@ -109,10 +149,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   map number, so one atom cannot carry both junctions. `Polymer` now
   rejects such a middle monomer with a `ValidationError` that says to
   write two repeat units as one (`[*]CC[*]` for `[*]C[*]`).
-- **`mc_random` crashed with numpy's `ValueError: high - low < 0`** when
-  a chain's bounding sphere was larger than half the box (e.g. 10 PE
-  30-mers at 0.3 g/cm^3); it now stops with a `ValidationError` naming
-  the unit, its radius and the box side.
 - **Regrown chains had nearly linear junctions at one-bond connection
   atoms** (output change for `nanocomposite_mc` chains that are regrown in
   the box, and for chains grafted to nanoparticles) — in-box regrowth

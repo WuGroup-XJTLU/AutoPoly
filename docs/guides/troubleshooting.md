@@ -145,7 +145,7 @@ pip install -e /path/to/AutoPoly
 
 - **Start small** — 2–5 chains, DOP 10–20 — then scale up
 - **Use bead-spring** for very large systems: `BeadSpringPolymer` bypasses moltemplate entirely (see the [Bead-Spring guide](bead-spring.md))
-- **Tune MC placement** — lower `monomer_density` or raise `mc_max_attempts` if placement retries dominate (see [MC Placement](mc-placement.md))
+- **Tune MC placement** — if many chains are regrown in the box (the last packing log line counts them; `regrown_chains` in the result's `report`), pack at a lower `NanocompositePacking(initial_density=...)` (see [MC Placement](mc-placement.md#packing-the-box))
 
 ### Memory errors
 

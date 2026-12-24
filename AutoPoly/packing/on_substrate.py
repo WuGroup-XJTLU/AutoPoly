@@ -37,7 +37,7 @@ import numpy as np
 from ..core.exceptions import ValidationError
 from ..core.system import logger
 from ..pipeline.units import UNIT_KIND_POLYMER, UNIT_ROLE_SUBSTRATE
-from ..mc import CollisionDetector, MolecularPlacementMC
+from ..mc import CollisionDetector, MolecularPlacementMC, calculate_box_size
 from .base import (
     PackingContext,
     PlacementRecord,
@@ -46,7 +46,6 @@ from .base import (
     SubstrateSpec,
     reject_inorganic_units,
 )
-from .random_mc import compute_auto_box_size, emit_lt_command, unit_role
 from .regions import PlacedItem, apply_carve_regions
 
 #: Sphere overlap tolerance for ordered grid slabs (bounding radii are
@@ -54,6 +53,69 @@ from .regions import PlacedItem, apply_carve_regions
 GRID_SPACING_FACTOR = 1.8
 #: Collision-ID offset for substrate spheres (avoids placer ID ranges).
 SUBSTRATE_ID_OFFSET = 300000
+#: Film monomer density (monomers/A^3) of the auto-sized box when
+#: monomer_density is not given.
+DEFAULT_MONOMER_DENSITY = 0.085
+#: Random placement attempts per instance when mc_max_attempts is not given.
+DEFAULT_MC_MAX_ATTEMPTS = 10000
+PACKING_FRACTION = 0.3
+CHAIN_LENGTH_SAFETY_FACTOR = 3.0
+
+
+def unit_role(unit) -> str:
+    """Unit role ("film" default; manifests predate the role field)."""
+    return getattr(unit, "role", "film") or "film"
+
+
+def monomer_density(ctx: PackingContext) -> float:
+    """Film monomer density for box sizing (default when not given)."""
+    return (DEFAULT_MONOMER_DENSITY if ctx.monomer_density is None
+            else ctx.monomer_density)
+
+
+def mc_max_attempts(ctx: PackingContext) -> int:
+    """Placement attempts per instance (default when not given)."""
+    return (DEFAULT_MC_MAX_ATTEMPTS if ctx.mc_max_attempts is None
+            else ctx.mc_max_attempts)
+
+
+def emit_lt_command(placer, item: PlacedItem) -> str:
+    """Materialize the moltemplate command for a kept PlacedItem."""
+    kind, payload = item.payload
+    if kind == "command":
+        return payload
+    if kind == "polymer":
+        return placer.generate_polymer_lt_commands([payload])[0]
+    return placer.generate_molecule_lt_commands([payload])[0]
+
+
+def compute_auto_box_size(ctx: PackingContext) -> float:
+    """
+    Lateral box side of the auto-sized film box: max(density,
+    chain-length, packing-volume) estimates.
+
+    - density: total monomers at the monomer density
+    - chain length: longest chain's SAW end-to-end distance x safety factor
+    - packing volume: sum of unit bounding-sphere volumes at 30% packing
+    """
+    units = ctx.units
+    density_box = calculate_box_size(units.total_particle_count(),
+                                     monomer_density(ctx))
+    # self-avoiding walk: end-to-end ~ n^0.6 * bond length
+    chain_length_box = (units.max_chain_length() ** 0.6 * ctx.offset
+                        * CHAIN_LENGTH_SAFETY_FACTOR)
+    # inorganic substrate slabs are sized by the box, not packed
+    total_collision_volume = sum(
+        unit.count * (4.0 / 3.0) * np.pi * unit.radius ** 3
+        for unit in units.units
+        if not (getattr(unit, "kind", None) == "inorganic"
+                and unit.role == "substrate")
+    )
+    packing_box = (
+        (total_collision_volume / PACKING_FRACTION) ** (1.0 / 3.0)
+        if total_collision_volume > 0 else 0.0
+    )
+    return max(density_box, chain_length_box, packing_box)
 
 
 class OnSubstrateStrategy(PlacementStrategy):
@@ -94,7 +156,7 @@ class OnSubstrateStrategy(PlacementStrategy):
 
         film_bounds = (box_bounds[0], box_bounds[1], (film_zmin, zhi))
         placer = MolecularPlacementMC(
-            film_bounds, detector, ctx.mc_max_attempts, rng=rng
+            film_bounds, detector, mc_max_attempts(ctx), rng=rng
         )
         self._place_film(ctx, placer, film_bounds, items)
 
@@ -175,7 +237,7 @@ class OnSubstrateStrategy(PlacementStrategy):
                 for u in ctx.units.units
                 if unit_role(u) != UNIT_ROLE_SUBSTRATE
             )
-            t_film = film_particles / (ctx.monomer_density * lx * ly)
+            t_film = film_particles / (monomer_density(ctx) * lx * ly)
             lz = spec.thickness + spec.gap + t_film + spec.vacuum
 
         if lz < spec.thickness + spec.gap:
@@ -294,7 +356,7 @@ class OnSubstrateStrategy(PlacementStrategy):
                             substrate_units, items, rng=None) -> None:
         """Amorphous slab: MC placement restricted to the slab region."""
         placer = MolecularPlacementMC(
-            slab_bounds, detector, ctx.mc_max_attempts, rng=rng
+            slab_bounds, detector, mc_max_attempts(ctx), rng=rng
         )
         index = 0
         for unit in substrate_units:

@@ -1,5 +1,7 @@
 """Tests for packing strategies, the registry, and BoxPacker (stage 3)."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -13,8 +15,11 @@ from AutoPoly.packing import (
     register_strategy,
     registered_strategies,
 )
+from AutoPoly.packing import CutAbove, CutBelow, NanocompositePacking, PackingError
 from AutoPoly.packing.base import BoxSpec
-from AutoPoly.packing.random_mc import compute_auto_box_size
+from AutoPoly.packing.nanocomposite import NanocompositeMCStrategy
+from AutoPoly.packing.on_substrate import compute_auto_box_size
+from AutoPoly.models.molecule import Molecule
 from AutoPoly.models.polymer import Polymer
 from AutoPoly.core.system import System
 from AutoPoly.pipeline.typing import UnitTyper
@@ -136,38 +141,228 @@ def _assert_numpy_state_equal(before, after):
     assert before[2:] == after[2:]
 
 
+@pytest.fixture(scope="module")
+def melt_library(tmp_path_factory):
+    """Typed units of 2 PE chains (DOP 10, MC-grown) + 5 ethanol molecules."""
+    out = tmp_path_factory.mktemp("melt")
+    system = System(out=str(out))
+    poly = Polymer(chain_num=2, sequence=["CC[*]"] + ["[*]CC[*]"] * 8
+                   + ["[*]CC"], tacticity="syndiotactic")
+    ethanol = Molecule(Count=5, Smiles="CCO", Name="ethanol")
+    geom = GeometryBuilder(system, "melt", GeometryConfig(rng_seed=3)).build(
+        [poly, ethanol])
+    return UnitTyper(geom.dir, "oplsaa").type()
+
+
+def _melt_atoms(library, result):
+    """Placed atom coordinates per record (rigid placements only)."""
+    from AutoPoly.pipeline.unit_coords import read_xyz, rotation_matrix
+    import re
+
+    cmd = re.compile(r"^(\S+) = new (\S+?)(?:\.rot\(([^)]*)\))?"
+                     r"(?:\.move\(([^)]*)\))?$")
+    units = {u.id: u for u in library.units}
+    out = []
+    for rec in result.records:
+        unit = units[rec.unit_id]
+        m = cmd.match(rec.lt_command)
+        assert m, rec.lt_command
+        if m.group(2) != unit.class_name:     # regrown in the box
+            continue
+        _, xyz = read_xyz(Path(library.source_dir) / unit.coords_file)
+        R = np.eye(3)
+        if m.group(3):
+            a, x, y, z = map(float, m.group(3).split(","))
+            R = rotation_matrix(a, (x, y, z))
+        out.append(xyz @ R.T + np.array([float(v) for v in
+                                         m.group(4).split(",")]))
+    return out
+
+
 class TestRandomMCStrategy:
-    def test_mc_placements_and_box(self):
-        library = _library()
-        result = get_strategy("mc_random").place(_ctx(library, rng_seed=42))
+    """"mc_random": atom-level random packing (the nanocomposite engine)."""
 
-        assert len(result.records) == 7
-        for lo, hi in result.box_bounds:
-            assert lo == -hi
-        assert result.records[0].lt_command.startswith("polymer_1 = new poly_1")
+    def test_placements_box_and_clearances(self, melt_library):
+        result = get_strategy("mc_random").place(
+            _ctx(melt_library, rng_seed=42))
 
-    def test_mc_seed_reproducibility(self):
-        library = _library()
-        r1 = get_strategy("mc_random").place(_ctx(library, rng_seed=123))
-        r2 = get_strategy("mc_random").place(_ctx(library, rng_seed=123))
-        assert [r.lt_command for r in r1.records] == [r.lt_command for r in r2.records]
-
-    def test_mc_different_seed_changes_placements(self):
-        library = _library()
-        r1 = get_strategy("mc_random").place(_ctx(library, rng_seed=123))
-        r2 = get_strategy("mc_random").place(_ctx(library, rng_seed=124))
-        assert [r.lt_command for r in r1.records] != [
-            r.lt_command for r in r2.records
+        # unit order (placement went largest first)
+        assert [r.instance_name for r in result.records] == [
+            "polymer_1", "polymer_2",
+            "molecule_1", "molecule_2", "molecule_3", "molecule_4",
+            "molecule_5",
         ]
+        assert result.records[0].lt_command.startswith(
+            ("polymer_1 = new poly_1", "polymer_1 = new poly_1__polymer_1"))
+        # periodic box sized by mass at the default 0.35 g/cm^3
+        report = result.report
+        assert report["box"]["sizing"] == "initial_density 0.35 g/cm^3"
+        mass = sum(u.mass * u.count for u in melt_library.units)
+        side = (mass / 0.35 / 0.602214076) ** (1 / 3)
+        for lo, hi in result.box_bounds:
+            assert (lo, hi) == pytest.approx((-side / 2, side / 2))
+        assert report["min_distance"]["matrix_matrix"] >= 1.2
+        assert report["pbc_checked"]
 
-    def test_mc_seeded_placement_does_not_touch_global_rng(self):
+    def test_seed_reproducibility(self, melt_library):
+        r1 = get_strategy("mc_random").place(_ctx(melt_library, rng_seed=123))
+        r2 = get_strategy("mc_random").place(_ctx(melt_library, rng_seed=123))
+        r3 = get_strategy("mc_random").place(_ctx(melt_library, rng_seed=124))
+        commands = [r.lt_command for r in r1.records]
+        assert commands == [r.lt_command for r in r2.records]
+        assert commands != [r.lt_command for r in r3.records]
+
+    def test_seeded_placement_does_not_touch_global_rng(self, melt_library):
         np.random.seed(2468)
         before = np.random.get_state()
-        get_strategy("mc_random").place(_ctx(_library(), rng_seed=123))
+        get_strategy("mc_random").place(_ctx(melt_library, rng_seed=123))
         _assert_numpy_state_equal(before, np.random.get_state())
 
+    def test_requested_box_size_and_dims(self, melt_library):
+        ctx = PackingContext(units=melt_library,
+                             box=BoxSpec(requested_box_size=60.0), rng_seed=1)
+        result = get_strategy("mc_random").place(ctx)
+        assert result.box_bounds == ((-30.0, 30.0),) * 3
+        ctx = PackingContext(units=melt_library, rng_seed=1,
+                             box=BoxSpec(box_dims=(50.0, None, 70.0),
+                                         requested_box_size=60.0))
+        result = get_strategy("mc_random").place(ctx)
+        assert result.box_bounds == ((-25.0, 25.0), (-30.0, 30.0),
+                                     (-35.0, 35.0))
+
+    def test_explicit_monomer_density_can_only_enlarge_the_box(
+            self, melt_library):
+        result = get_strategy("mc_random").place(
+            _ctx(melt_library, rng_seed=1, monomer_density=0.002))
+        # 2 x 10 monomers + 5 molecules
+        side = (25 / 0.002) ** (1 / 3)
+        assert result.box_bounds[0] == pytest.approx((-side / 2, side / 2))
+        assert result.report["box"]["sizing"].startswith("monomer_density")
+        # the old default (about 4 g/cm^3 for PE) does not shrink it
+        default = get_strategy("mc_random").place(
+            _ctx(melt_library, rng_seed=1))
+        dense = get_strategy("mc_random").place(
+            _ctx(melt_library, rng_seed=1, monomer_density=0.085))
+        assert dense.box_bounds == default.box_bounds
+        assert dense.report["box"]["sizing"] == "initial_density 0.35 g/cm^3"
+
+    def test_explicit_mc_max_attempts(self, melt_library):
+        result = get_strategy("mc_random").place(
+            _ctx(melt_library, rng_seed=1, mc_max_attempts=123))
+        assert result.report["config"]["max_attempts"] == 123
+        result = get_strategy("mc_random").place(_ctx(melt_library,
+                                                      rng_seed=1))
+        assert result.report["config"]["max_attempts"] == \
+            NanocompositePacking().max_attempts
+
+    def test_same_engine_as_nanocomposite_mc(self, melt_library):
+        a = get_strategy("mc_random").place(_ctx(melt_library, rng_seed=9))
+        b = get_strategy("nanocomposite_mc").place(
+            _ctx(melt_library, rng_seed=9))
+        assert [r.lt_command for r in a.records] == \
+            [r.lt_command for r in b.records]
+
+    def test_no_atom_overlaps(self, melt_library):
+        """Exact minimum-image check of the rigid placements."""
+        result = get_strategy("mc_random").place(
+            _ctx(melt_library, rng_seed=5))
+        lengths = np.array([hi - lo for lo, hi in result.box_bounds])
+        bodies = _melt_atoms(melt_library, result)
+        for i in range(len(bodies)):
+            for j in range(i + 1, len(bodies)):
+                d = bodies[i][:, None, :] - bodies[j][None, :, :]
+                d -= lengths * np.round(d / lengths)
+                assert np.sqrt((d ** 2).sum(-1)).min() > 1.19
+
+    def test_subtract_whole_instances(self, melt_library):
+        result = get_strategy("mc_random").place(
+            _ctx(melt_library, rng_seed=11, subtract=[CutAbove(z=1000.0)]))
+        assert len(result.records) == 7
+        assert result.report["subtract"] == {"removed": [], "kept": 7}
+        result = get_strategy("mc_random").place(
+            _ctx(melt_library, rng_seed=11, subtract=[CutBelow(z=1000.0)]))
+        assert result.records == []
+        assert len(result.report["subtract"]["removed"]) == 7
+
+    def test_conservative_carve_sees_atoms_across_the_boundary(self):
+        """An instance wrapping through z = +-L/2 is carved at both ends."""
+        from AutoPoly.packing.nanocomposite import _Body
+
+        body = _Body("u", "polymer_1", "poly_1",
+                     np.array([[0.0, 0.0, 17.0], [0.0, 0.0, 21.0]]),
+                     ["C", "C"], False)
+        lo, lengths = np.full(3, -20.0), np.full(3, 40.0)
+        carve = NanocompositeMCStrategy._carve
+        # centroid z = 19: outside CutBelow(-15) ...
+        assert carve([body], [CutBelow(z=-15.0)], lo, lengths) == [body]
+        # ... but its second atom sits at z = -19 in the box
+        assert carve([body], [CutBelow(z=-15.0, conservative=True)],
+                     lo, lengths) == []
+
+    def test_voxel_grid_size_is_capped(self):
+        from AutoPoly.packing.nanocomposite import MAX_VOXELS
+
+        cfg = NanocompositePacking()
+        small = np.array([40.0, 40.0, 40.0])
+        assert NanocompositeMCStrategy._voxel_spacing(small, cfg) == \
+            cfg.voxel_size
+        large = np.array([300.0, 250.0, 200.0])
+        spacing = NanocompositeMCStrategy._voxel_spacing(large, cfg)
+        assert spacing > cfg.voxel_size
+        assert np.prod(np.ceil(large / spacing)) <= MAX_VOXELS
+
+    def test_box_without_coordinate_files_is_refused(self):
+        """Hand-made manifests (no stage-2 coordinates) cannot be placed."""
+        with pytest.raises(ValidationError, match="build directory"):
+            get_strategy("mc_random").place(_ctx(_library(), rng_seed=1))
+
+
+@pytest.fixture(scope="module")
+def straight(tmp_path_factory):
+    """Typed unit of one straight PE chain (DOP 30, deterministic)."""
+    out = tmp_path_factory.mktemp("straight")
+    system = System(out=str(out))
+    poly = Polymer(chain_num=1, sequence=["CC[*]"] + ["[*]CC[*]"] * 28
+                   + ["[*]CC"], tacticity="syndiotactic")
+    geom = GeometryBuilder(system, "straight", GeometryConfig(
+        use_mc_chain_growth=False)).build([poly])
+    return UnitTyper(geom.dir, "oplsaa").type()
+
+
+class TestLongChains:
+    """Chains wider than the box are placed or regrown, not refused."""
+
+    def test_placed_in_a_small_box(self, straight):
+        """About 77 A long in a 30 A box: placed rigidly where it misses
+        its own periodic images, else regrown (no more refusal)."""
+        ctx = PackingContext(units=straight, rng_seed=4,
+                             box=BoxSpec(requested_box_size=30.0))
+        result = get_strategy("mc_random").place(ctx)
+        assert len(result.records) == 1
+        assert result.report["intrachain"]["overlapping_chains"] == 0
+
+    def test_regrown_in_a_small_box(self, straight):
+        ctx = PackingContext(
+            units=straight, rng_seed=4, box=BoxSpec(requested_box_size=30.0),
+            nanocomposite=NanocompositePacking(matrix_placement="regrow"))
+        result = get_strategy("mc_random").place(ctx)
+        assert result.report["regrown_chains"] == ["polymer_1"]
+        assert result.records[0].lt_command == \
+            "polymer_1 = new poly_1__polymer_1"
+        assert "poly_1__polymer_1.lt" in result.extra_lt_files
+        assert result.report["intrachain"]["overlapping_chains"] == 0
+
+    def test_rigid_mode_refuses_it(self, straight):
+        ctx = PackingContext(
+            units=straight, rng_seed=4, box=BoxSpec(requested_box_size=30.0),
+            nanocomposite=NanocompositePacking(matrix_placement="rigid"))
+        with pytest.raises(PackingError, match="spans more than twice"):
+            get_strategy("mc_random").place(ctx)
+
+
+class TestOnSubstrateBoxSize:
     def test_box_size_formula(self):
-        """Box = max(density, chain-length, packing-volume) estimates."""
+        """Film lateral box = max(density, chain-length, packing-volume)."""
         library = _library()
         ctx = _ctx(library)
         box = compute_auto_box_size(ctx)
@@ -182,24 +377,6 @@ class TestRandomMCStrategy:
         packing_box = (volume / 0.3) ** (1/3)
 
         assert box == pytest.approx(max(density_box, chain_box, packing_box))
-
-    def test_mc_requested_box_size(self):
-        library = _library()
-        ctx = PackingContext(
-            units=library, box=BoxSpec(requested_box_size=200.0), rng_seed=1
-        )
-        result = get_strategy("mc_random").place(ctx)
-        assert result.box_bounds[0] == (-100.0, 100.0)
-
-    def test_chain_larger_than_the_box_is_an_error(self):
-        """Used to fail with numpy's "high - low < 0"."""
-        ctx = PackingContext(
-            units=_library(), box=BoxSpec(requested_box_size=20.0), rng_seed=1
-        )
-        with pytest.raises(ValidationError,
-                           match=r"poly_1: its bounding sphere \(radius 12.0 A\) "
-                                 r"does not fit in the box \(side 20.0 A\)"):
-            get_strategy("mc_random").place(ctx)
 
 
 class TestBoxPacker:

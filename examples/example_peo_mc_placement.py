@@ -3,7 +3,8 @@
 PEO Monte Carlo Placement Example
 
 Demonstrates the Monte Carlo placement features in AutoPoly:
-1. MC Random Placement: Random positions/orientations with collision detection
+1. MC Random Placement: random positions/orientations in a periodic box,
+   checked atom by atom (chains that do not fit are regrown in the box)
 2. MC Chain Growth: Self-avoiding random walk for polymer chains
 
 Compares:
@@ -19,7 +20,13 @@ Configuration:
 Requires: pip install -e .  (from the AutoPoly repo root)
 """
 
-from AutoPoly import System, Polymer, GeometryConfig, generate
+from AutoPoly import (
+    GeometryConfig,
+    NanocompositePacking,
+    Polymer,
+    System,
+    generate,
+)
 
 # PEO configuration
 PEO_CONFIG = {
@@ -32,10 +39,9 @@ PEO_CONFIG = {
     "tacticity": "atactic"
 }
 
-# MC configuration
+# MC packing configuration
 MC_CONFIG = {
-    "mc_max_attempts": 10000,
-    "monomer_density": 0.03  # Low density for easy placement
+    "initial_density": 0.3,  # g/cm^3: dilute box, compress in NPT
 }
 
 
@@ -83,11 +89,12 @@ def test_grid_placement(system, polymer):
 
 def test_mc_random_placement(system, polymer):
     """
-    MC random placement with collision detection.
+    MC random placement with atom-level collision detection.
 
     Monte Carlo random placement positions polymers at random
-    locations and orientations within the simulation box, while
-    avoiding overlaps between molecules.
+    locations and orientations within the periodic simulation box;
+    no atom may come closer than 1.7 A (1.2 A for hydrogen) to an atom
+    of another chain.
     """
     print("\n[2/3] Testing MC random placement...")
 
@@ -98,8 +105,7 @@ def test_mc_random_placement(system, polymer):
             [polymer],
             force_field="oplsaa",
             strategy="mc_random",
-            mc_max_attempts=MC_CONFIG["mc_max_attempts"],
-            monomer_density=MC_CONFIG["monomer_density"],
+            packing=NanocompositePacking(**MC_CONFIG),
         )
         print("  SUCCESS: peo_mc_random completed")
         return True
@@ -129,8 +135,7 @@ def test_mc_chain_growth(system, polymer):
             force_field="oplsaa",
             strategy="mc_random",
             geometry_config=GeometryConfig(use_mc_chain_growth=True),
-            mc_max_attempts=MC_CONFIG["mc_max_attempts"],
-            monomer_density=MC_CONFIG["monomer_density"],
+            packing=NanocompositePacking(**MC_CONFIG),
         )
         print("  SUCCESS: peo_mc_chain completed")
         return True
@@ -152,8 +157,7 @@ def main():
     print(f"  - Topology: {PEO_CONFIG['topology']}")
     print(f"  - Tacticity: {PEO_CONFIG['tacticity']}")
     print(f"\nMC Settings:")
-    print(f"  - Max attempts: {MC_CONFIG['mc_max_attempts']}")
-    print(f"  - Monomer density: {MC_CONFIG['monomer_density']} monomers/A^3")
+    print(f"  - Initial density: {MC_CONFIG['initial_density']} g/cm^3")
 
     # Build sequence
     sequence = build_sequence(PEO_CONFIG)

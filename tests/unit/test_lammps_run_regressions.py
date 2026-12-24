@@ -4,46 +4,19 @@
 Regression tests for issues exposed by running the built
 film-on-substrate systems through LAMMPS:
 
-1. random_mc fallback grid must not silently stack instances (it used to
-   wrap the index, producing identical positions and atom clashes).
-2. system.in.init hybrid styles with zero records in system.data must be
+1. system.in.init hybrid styles with zero records in system.data must be
    patched to 'none' (LAMMPS aborts on unused hybrid sub-styles).
-3. Substrate runs must emit a ready-to-run in.run (frozen slab, film
+2. Substrate runs must emit a ready-to-run in.run (frozen slab, film
    temperature compute).
 """
 
 import pytest
 
 from AutoPoly import System, Polymer, generate
-from AutoPoly.core.exceptions import ValidationError
 from AutoPoly.packing import SubstrateSpec
-from AutoPoly.packing.random_mc import RandomMCStrategy
 from AutoPoly.pipeline.geometry import GeometryConfig
 
 PE_SEQUENCE = ["CC[*]", "[*]CC[*]", "[*]CC"]
-
-
-class _Unit:
-    def __init__(self, radius=12.0):
-        self.id = "poly_1"
-        self.class_name = "poly_1"
-        self.radius = radius
-        self.count = 1
-        self.kind = "polymer"
-        self.role = "film"
-
-
-class TestRandomMCFallback:
-    def test_fallback_raises_when_grid_full(self):
-        unit = _Unit(radius=12.0)
-        with pytest.raises(ValidationError, match="fallback grid is full"):
-            # half_box 20: grid_per_dim = int((40-24)/30) = 1 -> capacity 1
-            RandomMCStrategy._fallback_item(unit, "polymer_2", 1, 20.0)
-
-    def test_fallback_ok_within_capacity(self):
-        unit = _Unit(radius=12.0)
-        item = RandomMCStrategy._fallback_item(unit, "polymer_1", 0, 20.0)
-        assert item.instance_name == "polymer_1"
 
 
 @pytest.mark.integration

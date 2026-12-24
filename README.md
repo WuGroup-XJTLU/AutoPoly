@@ -235,16 +235,17 @@ polymer = Polymer(
 AutoPoly uses a Monte Carlo (MC) self-avoiding walk (SAW) algorithm to generate realistic initial polymer configurations. Instead of placing chains on a grid, the SAW method grows each chain monomer-by-monomer with collision detection, producing coiled conformations that better approximate equilibrium structures.
 
 ```python
-from AutoPoly import generate, GeometryConfig
+from AutoPoly import generate, GeometryConfig, NanocompositePacking
 
 generate(
     system,
     "polymer_mc",
     [polymer],
     force_field="oplsaa",
-    strategy="mc_random",                 # Monte Carlo placement (default)
-    mc_max_attempts=10000,                # Max placement attempts
-    monomer_density=0.085,                # Target density (monomers/Å³)
+    strategy="mc_random",                 # atom-level packing (default)
+    packing=NanocompositePacking(
+        initial_density=0.35,             # box density, g/cm³ (default)
+    ),
     geometry_config=GeometryConfig(
         use_mc_chain_growth=True,         # SAW chain growth (default)
         mc_bond_angle_min=50.0,           # Min deflection angle (degrees)
@@ -254,12 +255,12 @@ generate(
 ```
 
 **Placement strategies:**
-- `"mc_random"` (default) — Monte Carlo with SAW chain growth
+- `"mc_random"` (default) — Atom-level random placement of the SAW-grown chains in a periodic box; chains that do not fit are regrown in the box, and nothing overlaps
 - `"grid"` — Deterministic grid placement
 - `"on_substrate"` — Film on a physical substrate slab (auto-selected when `substrate=` is given)
-- `"nanocomposite_mc"` — Fillers first, then the matrix around them (auto-selected when a `Nanoparticle` is given)
+- `"nanocomposite_mc"` — The `mc_random` engine with fillers placed first (auto-selected when a `Nanoparticle` is given)
 
-Box sizing uses SAW scaling (`N^0.6 × bond_length`) rather than fully-extended chain length, producing compact, realistic simulation boxes.
+The box is sized by mass, at 0.35 g/cm³ by default: build dilute, then compress in NPT.
 
 ### Film on a Substrate
 

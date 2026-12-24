@@ -6,7 +6,7 @@ Class-local atom coordinates of packable units.
 Stage 2 writes one XYZ file per unit (``<unit>.xyz`` in the build dir,
 referenced by UnitSpec.coords_file) with the coordinates moltemplate will
 produce for one instance of the unit's class *before* the placement
-transform.  Atom-level packing strategies (nanocomposite_mc) read these
+transform.  The atom-level packing strategy (mc_random) reads these
 files instead of parsing .lt contents.
 
 Transform semantics follow moltemplate: ``.rot(theta, ax, ay, az)``

@@ -336,20 +336,6 @@ class TestSubtract:
         assert len(names) == 8
         assert all(n.startswith("substrate_") for n in names)
 
-    def test_mc_random_supports_subtract(self):
-        ctx = PackingContext(
-            units=_film_library(),
-            box=BoxSpec(requested_box_size=80.0),
-            rng_seed=11,
-            subtract=[CutAbove(z=1000.0)],  # removes nothing
-        )
-        result = get_strategy("mc_random").place(ctx)
-        assert len(result.records) == 4  # 1 polymer + 3 waters
-
-        ctx.subtract = [CutBelow(z=1000.0)]  # removes everything
-        result = get_strategy("mc_random").place(ctx)
-        assert result.records == []
-
     def test_grid_rejects_subtract_and_substrate(self):
         with pytest.raises(ValidationError, match="subtract"):
             get_strategy("grid").place(

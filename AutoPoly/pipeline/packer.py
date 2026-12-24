@@ -116,8 +116,8 @@ class BoxPacker:
         name: str,
         strategy: str = "mc_random",
         box_size: Optional[float] = None,
-        mc_max_attempts: int = 10000,
-        monomer_density: float = 0.085,
+        mc_max_attempts: Optional[int] = None,
+        monomer_density: Optional[float] = None,
         rng_seed: Optional[int] = None,
         run_moltemplate: bool = True,
         substrate: Optional[object] = None,
@@ -133,8 +133,12 @@ class BoxPacker:
             strategy: Registered packing strategy name ("mc_random", "grid",
                       "on_substrate", or a user-registered strategy).
             box_size: Explicit cubic box side (Angstrom); None = auto-size.
-            mc_max_attempts: Max random placement attempts per instance.
-            monomer_density: Target monomer density (monomers/A^3) for box sizing.
+            mc_max_attempts: Max random placement attempts per instance
+                      (None = the strategy's default; see generate()).
+            monomer_density: Monomer number density (monomers/A^3) for box
+                      sizing (None = the strategy's default; "mc_random"
+                      sizes by mass, NanocompositePacking.initial_density,
+                      and only enlarges the box for it; see generate()).
             rng_seed: Optional packing-stream seed for reproducible
                       stochastic strategies. generate() passes the derived
                       packing sub-seed here.
@@ -143,12 +147,13 @@ class BoxPacker:
             substrate: Optional SubstrateSpec (required by the
                        "on_substrate" strategy).
             subtract: Optional list of CarveRegion specs (whole-instance
-                      removal; supported by "mc_random" and "on_substrate").
+                      removal; supported by "mc_random" without fillers and
+                      "on_substrate").
             box_dims: Optional per-axis box sides (lx, ly, lz) in Angstrom;
                       any element may be None (auto-sized). Overrides
                       box_size per axis where given.
             packing: Optional strategy configuration (NanocompositePacking
-                      for "nanocomposite_mc").
+                      for the atom-level "mc_random" / "nanocomposite_mc").
             extra_parameters: Optional moltemplate .lt files with bonded
                       parameters the force field lacks. Each is imported
                       right after the force-field file, so its rules

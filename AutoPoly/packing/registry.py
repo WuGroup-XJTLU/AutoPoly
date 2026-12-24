@@ -3,8 +3,9 @@
 """
 Registry for AutoPoly box-packing strategies.
 
-Built-in strategies ("grid", "mc_random") are registered when the
-AutoPoly.packing package is imported. User-defined strategies are importable
+Built-in strategies ("mc_random", "grid", "on_substrate",
+"nanocomposite_mc") are registered when the AutoPoly.packing package is
+imported. User-defined strategies are importable
 PlacementStrategy subclasses registered at runtime:
 
     >>> from AutoPoly.packing import PlacementStrategy, register_strategy

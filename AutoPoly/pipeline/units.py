@@ -83,7 +83,7 @@ class UnitSpec:
         role: "film" (default), "substrate" or "filler". Substrate units
               are packed into the slab region by the "on_substrate"
               strategy; filler units are placed first by the
-              "nanocomposite_mc" strategy.
+              atom-level strategy ("mc_random" / "nanocomposite_mc").
         monomer_files: Constituent monomer .lt files this unit depends on
                        (used for force-field subsetting).
         lt_class: Moltemplate class defined by lt_file when it differs

@@ -1,6 +1,6 @@
 # MC Placement & Chain Growth
 
-AutoPoly builds the initial configuration of your simulation box with Monte Carlo (MC) methods: chains are **grown** monomer-by-monomer as self-avoiding walks (SAW), and whole molecules are **placed** with collision detection. The result is a coiled, overlap-free starting structure that equilibrates far faster than a grid or an extended chain.
+AutoPoly builds the initial configuration of your simulation box with Monte Carlo (MC) methods: chains are **grown** monomer-by-monomer as self-avoiding walks (SAW) in stage 1, and the chains and molecules are then **packed** into a periodic box atom by atom in stage 3. The result is a coiled, overlap-free starting structure that equilibrates far faster than a grid or an extended chain.
 
 ## Placement methods
 
@@ -8,21 +8,22 @@ Choose with the `strategy` parameter of `generate`:
 
 | Value | Behavior |
 |---|---|
-| `"mc_random"` (default) | Monte Carlo placement with SAW chain growth — realistic coiled conformations |
+| `"mc_random"` (default) | Atom-level random placement of the SAW-grown chains and the molecules in a periodic box; chains that do not fit are regrown in the box |
 | `"grid"` | Deterministic grid placement — extended chains on a lattice; simple, but far from equilibrium |
 | `"on_substrate"` | Film on a physical substrate slab — auto-selected when `substrate=` is passed; see [Substrates & Films](substrates.md) |
 
 ```python
-from AutoPoly import generate, GeometryConfig
+from AutoPoly import generate, GeometryConfig, NanocompositePacking
 
 generate(
     system,
     "polymer_mc",
     [polymer],
     force_field="oplsaa",
-    strategy="mc_random",                 # Monte Carlo placement (default)
-    mc_max_attempts=10000,                # max placement attempts
-    monomer_density=0.085,                # target density (monomers / Å³)
+    strategy="mc_random",                 # atom-level packing (default)
+    packing=NanocompositePacking(
+        initial_density=0.35,             # box density, g/cm³ (default)
+    ),
     geometry_config=GeometryConfig(
         use_mc_chain_growth=True,         # SAW chain growth (default)
         mc_max_attempts=1000,             # torsion trials per monomer
@@ -72,9 +73,24 @@ Repeat units without a rotatable sp3–sp3 backbone bond (polycarbonate, aromati
 
 Set `use_mc_chain_growth=False` in the `GeometryConfig` to place whole chains rigidly instead of growing them.
 
+## Packing the box
+
+`mc_random` places every chain and molecule at the atom level, in a box that is periodic in all three directions:
+
+1. Instances are placed one at a time, largest first, each with a random orientation and an atom dropped into a free spot of the box.
+2. Every atom must keep **1.7 Å** from the atoms of other instances (**1.2 Å** where a hydrogen is involved), through the periodic boundaries (minimum image). The test runs on a 0.25 Å voxel grid that never misses a contact.
+3. A chain that does not fit as a rigid body after 300 tries is **regrown** in the box, monomer by monomer, around the instances already placed (each repeat unit keeps its conformation; the junction torsions and small tilts are drawn anew). It is written as its own class, `<unit>__polymer_<k>`, with the typed atoms of the unit. A stage-1 chain that overlaps itself is always regrown.
+4. All clearances are verified exactly at the end. An instance that cannot be placed raises a `PackingError` with the free volume of the box; nothing falls back to overlapping positions.
+
+Chains coil through each other freely, and a chain may be longer than the box. This is the engine of the [nanocomposite](nanocomposites.md) strategy (`"nanocomposite_mc"` is the same engine), which places nanoparticle fillers first; `packing=NanocompositePacking(...)` configures both: `initial_density`, the clearances (`polymer_clearance`, `hydrogen_clearance`), `matrix_placement` (`"auto"`, `"rigid"` or `"regrow"`), `rigid_attempts`, `regrow_starts`, `max_attempts` and `seed`.
+
+Instances appear in `system.data` in the order of the models (`polymer_1`, `polymer_2`, ..., `molecule_1`, ...). `subtract=` carve regions remove whole instances by their centroid; `conservative=True` regions remove every instance with an atom inside the region (see [Substrates & Films](substrates.md#subtract-carving-after-placement)).
+
 ## Box sizing
 
-Boxes are sized from SAW scaling — `N^0.6 × bond_length` for a chain of `N` monomers — combined with the target `monomer_density`, rather than the fully extended chain length. This produces compact, realistic boxes at low initial density, leaving room for overlap-free placement before NPT compression.
+Without `box_size` or `box_dims`, the box is cubic and holds the system at `NanocompositePacking.initial_density`, 0.35 g/cm³ by default: dilute enough to pack, dense enough to compress quickly in NPT. An explicit `monomer_density` (monomers per Å³) only ever enlarges this box. In a benchmark of PE, PS, PMMA, nylon-6, polycarbonate and polyurethane melts (8–10 chains, 1350–4820 atoms), 29 of 30 boxes from 0.2 to 0.6 g/cm³ packed in 0.2–4.6 s; polyurethane at 0.6 g/cm³ did not. Boxes that would need more than 2²⁷ voxels (above about 128 Å) use coarser voxels.
+
+Up to 2.1.0, `mc_random` placed each chain as a whole bounding sphere in a non-periodic box; coils could not interpenetrate, and it failed all of these boxes.
 
 ## Reproducibility
 
@@ -103,7 +119,7 @@ generate(system, "polymer_mc", [polymer], rng_seed=2026)
 
 | Symptom | Knob |
 |---|---|
-| Placement fails / "max attempts exceeded" | Lower `monomer_density` (looser box), raise `mc_max_attempts` |
+| `PackingError` ("Could not place matrix instance") | Lower `NanocompositePacking(initial_density=...)` or give a larger `box_size`; raise `regrow_starts` / `rigid_attempts`; MC-grown (coiled) chains pack more easily than `use_mc_chain_growth=False` rods |
 | Chain growth falls back to deterministic placement | Raise `mc_max_attempts` (torsion trials per monomer, capped at 200 per visit) or check for very bulky side groups |
 | False-positive collisions along a chain | Raise `mc_intrachain_exclude_neighbors` in `GeometryConfig` (2 is recommended) |
 | Want rigid repeat units (the behaviour before torsion sampling) | `GeometryConfig(sample_backbone_torsions=False)` |
@@ -111,7 +127,7 @@ generate(system, "polymer_mc", [polymer], rng_seed=2026)
 
 ## The mc module
 
-The placement engine is a standalone subpackage — see the [mc API reference](../reference/mc.md) for `CollisionDetector`, `ChainGrowthMC`, and `MolecularPlacementMC`. The same collision machinery drives [bead-spring](bead-spring.md) generation.
+Chain growth runs on a standalone subpackage — see the [mc API reference](../reference/mc.md) for `CollisionDetector`, `ChainGrowthMC`, and `MolecularPlacementMC`. The same collision machinery drives [bead-spring](bead-spring.md) generation and the film of the `on_substrate` strategy. Box packing lives in `AutoPoly.packing` (`random_mc.py`, `nanocomposite.py`, `chain_regrowth.py`).
 
 ## See also
 
