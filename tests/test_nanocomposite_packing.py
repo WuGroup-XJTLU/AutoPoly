@@ -168,11 +168,18 @@ def test_regrown_chains_are_typed_copies(tmp_path):
     for fname, text in res.extra_lt_files.items():
         cls = fname[:-3]
         assert f"{cls} inherits OPLSAA {{" in text
-        src = (project / "build" / "oplsaa" /
-               f"{cls.split('__')[0]}.lt").read_text()
-        # identical except class name and monomer transforms
+        build = project / "build" / "oplsaa"
+        src = (build / f"{cls.split('__')[0]}.lt").read_text()
+        # identical except class name, monomer transforms and the imports
+        # of the backbone conformers the regrown units drew
+        drawn = [l for l in text.splitlines()
+                 if l.startswith("import") and l not in src]
+        for line in drawn:
+            assert re.fullmatch(r'import "\w+_c\d+(_T1)?\.lt"', line)
+            assert (build / line.split('"')[1]).is_file()
         strip = lambda t: [l for l in t.splitlines() if "monomer[" not in l
-                           and "inherits" not in l and "} #" not in l]
+                           and "inherits" not in l and "} #" not in l
+                           and l not in drawn]
         assert strip(text) == strip(src)
     lt = (project / "moltemplate" / "system.lt").read_text()
     for fname in res.extra_lt_files:

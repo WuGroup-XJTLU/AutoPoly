@@ -133,31 +133,69 @@ def read_xyz(path: Path) -> Tuple[List[str], np.ndarray]:
     return elements, np.array(coords, dtype=float).reshape(-1, 3)
 
 
+def _template_entry(v: Dict[str, Any]) -> Dict[str, Any]:
+    conn = v.get("connection_atoms") or {}
+    return {
+        "elements": [a["element"] for a in v["atoms"]],
+        "coords": [a["coords"] for a in v["atoms"]],
+        "bonds": [list(b) for b in v["bonds"]],
+        "left": conn.get("left"),
+        "right": conn.get("right"),
+        # directions of the cut junction bonds from the relaxed capped
+        # fragment (stage 1); None in geometry written before they
+        # were recorded
+        "open_valence": v.get("open_valence"),
+    }
+
+
+def conformer_alternatives(variants: Dict[str, Any], name: str
+                           ) -> Optional[Dict[str, Any]]:
+    """
+    Backbone conformers a chain position using variant ``name`` may take
+    (same base variant and mirror image): {"names", "weights", "indices"}
+    by conformer index, or None when its variant has no library.
+    """
+    entry = variants[name]
+    base = entry.get("conformer_of")
+    if base is None:
+        base = name
+    members = sorted(
+        ((v["conformer"]["index"], n, float(v["conformer"]["weight"]))
+         for n, v in variants.items() if v.get("conformer_of") == base),
+        key=lambda m: m[0])
+    if not members:
+        return None
+    return {"names": [n for _, n, _ in members],
+            "weights": [w for _, _, w in members],
+            "indices": [int(k) for k, _, _ in members]}
+
+
 def chain_template_data(unit_id: str, chain: Dict[str, Any],
-                        variants: Dict[str, Any]) -> Dict[str, Any]:
+                        variants: Dict[str, Any],
+                        alternatives: bool = False) -> Dict[str, Any]:
     """
     Per-monomer local geometry of one chain (variant sequence, local
-    coordinates, intra-monomer bonds, connection atoms, junction lengths)
-    -- the data behind packing.chain_regrowth.ChainTemplate.
+    coordinates, intra-monomer bonds, connection atoms, junction lengths,
+    junction torsion distributions) -- the data behind
+    packing.chain_regrowth.ChainTemplate.  With ``alternatives``, also the
+    backbone conformers each position may take (conformer_alternatives;
+    their .lt classes must exist, see UnitTyper) with their geometry.
     """
     placements = chain["placements"]
     templates: Dict[str, Any] = {}
     world_conn = []
+    options = []
     for p in placements:
         name = p["variant"]
         v = variants[name]
         conn = v.get("connection_atoms") or {}
-        templates[name] = {
-            "elements": [a["element"] for a in v["atoms"]],
-            "coords": [a["coords"] for a in v["atoms"]],
-            "bonds": [list(b) for b in v["bonds"]],
-            "left": conn.get("left"),
-            "right": conn.get("right"),
-            # directions of the cut junction bonds from the relaxed capped
-            # fragment (stage 1); None in geometry written before they
-            # were recorded
-            "open_valence": v.get("open_valence"),
-        }
+        templates[name] = _template_entry(v)
+        choice = conformer_alternatives(variants, name) if alternatives \
+            else None
+        options.append(choice)
+        for other in (choice or {}).get("names", ()):
+            if other not in templates:
+                templates[other] = _template_entry(variants[other])
         R = placement_matrix(p.get("rotation"))
         t = np.zeros(3) if p.get("translation") is None else \
             np.asarray(p["translation"], dtype=float)
@@ -175,13 +213,20 @@ def chain_template_data(unit_id: str, chain: Dict[str, Any],
         # deterministic fallback placements may leave odd junction
         # distances: regrowth uses a C-C-like length then
         junctions.append(d if 1.2 <= d <= 1.9 else 1.54)
-    return {
+    data = {
         "unit": unit_id,
         "topology": chain["topology"],
         "monomers": [p["variant"] for p in placements],
         "templates": templates,
         "junction_lengths": junctions,
     }
+    # torsion distribution per junction (stage 1; absent in geometry
+    # written before they were classified: regrowth samples uniformly)
+    if chain.get("junction_torsions") is not None:
+        data["junction_torsions"] = chain["junction_torsions"]
+    if any(o is not None for o in options):
+        data["alternatives"] = options
+    return data
 
 
 def placement_from_transform(variant: str, R: np.ndarray,

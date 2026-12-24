@@ -23,8 +23,11 @@ the direction of the bond cut at the "[*]" -- GeometryBuilder fills them
 from geometry.json) are joined chemically: the new monomer's left atom sits
 one covalent bond length along the previous monomer's right open valence,
 its own left open valence points back along that bond, and only the
-torsion about the junction bond is free (sampled uniformly by the MC,
-trans-first by grow_chain_deterministic).  Both junction atoms then keep
+torsion about the junction bond is free: drawn from the junction's torsion
+distribution by the MC (mc.junction_torsions: trans amides and esters,
+rotational-isomeric states at sp3-sp3 junctions, uniform otherwise; all
+uniform without distributions), most likely first by
+grow_chain_deterministic.  Both junction atoms then keep
 their embedded (tetrahedral/trigonal) bond angles.  Every trial is also
 checked atom by atom against the chain's earlier atoms.  Templates without
 junction data (e.g. parsed from legacy .lt files) keep the original
@@ -41,6 +44,7 @@ import re
 import logging
 
 from .collision import CollisionDetector
+from .junction_torsions import JunctionTorsion
 
 # Set up module logger
 logger = logging.getLogger(__name__)
@@ -737,6 +741,7 @@ def grow_chain_deterministic(
     templates: List[MonomerTemplate],
     torsions: Tuple[float, ...] = DETERMINISTIC_TORSIONS,
     contact_scale: float = DEFAULT_CONTACT_SCALE,
+    junction_torsions: Optional[List[Optional[JunctionTorsion]]] = None,
 ) -> List[Tuple[np.ndarray, np.ndarray]]:
     """
     Deterministic chain with chemically sensible junctions.
@@ -745,8 +750,10 @@ def grow_chain_deterministic(
     further monomer is joined with :func:`junction_transform` using the
     first torsion of ``torsions`` (degrees; trans first) whose atoms do not
     overlap the chain grown so far.  If every torsion overlaps, the least
-    overlapping one is used.  Requires junction data on every template
-    (see :func:`junction_ready`).
+    overlapping one is used.  ``junction_torsions`` (per junction, None =
+    free) reorder the torsions of planar junctions: their state and up to
+    30 deg either side first (JunctionTorsion.ordered).  Requires junction
+    data on every template (see :func:`junction_ready`).
 
     Returns:
         Per-monomer (R, t) with world = R @ local + t.
@@ -764,7 +771,11 @@ def grow_chain_deterministic(
         junction = (chain.global_index(k - 1, prev.junction_site("right")[0]),
                     cur.junction_site("left")[0])
         best = None
-        for torsion in torsions:
+        model = (junction_torsions[k - 1]
+                 if junction_torsions is not None
+                 and k - 1 < len(junction_torsions) else None)
+        order = torsions if model is None else model.ordered(torsions)
+        for torsion in order:
             R, t = junction_transform(prev, *transforms[-1], cur,
                                       np.radians(torsion))
             world = cur.get_all_coords() @ R.T + t
@@ -864,6 +875,8 @@ class ChainGrowthMC:
         self.contact_scale = contact_scale
         self.templates: Dict[str, MonomerTemplate] = {}
         self._chain_atoms: Optional[_ChainAtoms] = None
+        # torsion distribution per junction of the chain being grown
+        self._junction_torsions: Optional[List[Optional[JunctionTorsion]]] = None
         # growth budgets (module defaults; lowered for quick test chains)
         self.lookahead_trials = LOOKAHEAD_TRIALS
         self.max_backtracks_per_monomer = MAX_BACKTRACKS_PER_MONOMER
@@ -1080,6 +1093,7 @@ class ChainGrowthMC:
         start_position: Optional[np.ndarray] = None,
         alternatives: Optional[List[Optional[
             Tuple[List[MonomerTemplate], List[float]]]]] = None,
+        junction_torsions: Optional[List[Optional[JunctionTorsion]]] = None,
     ) -> List[MonomerPlacement]:
         """
         Build a polymer chain from pre-built monomer templates.
@@ -1104,6 +1118,11 @@ class ChainGrowthMC:
                 trials: the first trial that fits favours conformations
                 with wide torsion windows, and in crowded chains (PMMA)
                 those were dead ends for the next monomer.
+            junction_torsions: Optional torsion distribution of each
+                junction (junction k joins monomers k and k+1; None or
+                missing = uniform), used by every torsion trial and the
+                look-ahead.  The reference atoms of the torsion are the
+                templates' backbone neighbours (see junction_transform).
 
         Returns:
             List of MonomerPlacement objects for each placed monomer
@@ -1117,6 +1136,7 @@ class ChainGrowthMC:
         placements = []
         # atom-level bookkeeping of this chain (templates with junction data)
         self._chain_atoms = _ChainAtoms(self.contact_scale)
+        self._junction_torsions = junction_torsions
         backtracks_left = self.max_backtracks_per_monomer * len(templates)
 
         i = 0
@@ -1386,6 +1406,14 @@ class ChainGrowthMC:
             return None
         return R, translation, world_coords, monomer_center
 
+    def _sample_torsion(self, junction: int) -> float:
+        """Torsion (radians) of junction ``junction`` (uniform if free)."""
+        models = self._junction_torsions
+        if models is None or junction >= len(models) \
+                or models[junction] is None:
+            return float(self.rng.uniform(0, 2 * np.pi))
+        return models[junction].sample(self.rng)
+
     def _options(self, choices) -> List[Tuple[MonomerTemplate, np.ndarray, float]]:
         """(template, local coordinates, sphere radius) per alternative."""
         return [(t, t.get_all_coords(), self._estimate_monomer_radius(t))
@@ -1408,7 +1436,7 @@ class ChainGrowthMC:
         exclude_ids = self._neighbor_exclusions(monomer_index + 1, chain_id)
         for _ in range(self.lookahead_trials):
             nxt, coords, radius = options[self._draw(ahead[1])]
-            torsion = self.rng.uniform(0, 2 * np.pi)
+            torsion = self._sample_torsion(monomer_index)
             if self._junction_fit(template, R, translation, nxt, coords,
                                   radius, torsion, junction,
                                   exclude_ids) is not None:
@@ -1450,7 +1478,7 @@ class ChainGrowthMC:
         for attempt in range(trials):
             if choices is not None:
                 template, coords, radius = options[self._draw(choices[1])]
-            torsion = self.rng.uniform(0, 2 * np.pi)
+            torsion = self._sample_torsion(monomer_index - 1)
             fit = self._junction_fit(
                 prev, prev_placement.rotation_matrix, prev_placement.position,
                 template, coords, radius, torsion, junction, exclude_ids)

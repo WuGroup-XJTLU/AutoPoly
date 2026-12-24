@@ -33,6 +33,9 @@ PE = ["CC[*]"] + ["[*]CC[*]"] * 6 + ["[*]CC"]
 NYLON6 = ["CC(=O)[*]"] + ["[*]NCCCCCC(=O)[*]"] * 4 + ["[*]NC"]
 PMMA = ["CC(C)(C(=O)OC)[*]"] + ["[*]CC(C)(C(=O)OC)[*]"] * 3 + ["[*]CC(C)C(=O)OC"]
 PEO = ["CCO[*]"] + ["[*]CCO[*]"] * 4 + ["[*]CCO"]
+PU = ["C[*]"] + ["[*]OCCCCOC(=O)NCCCCCCNC(=O)[*]"] * 3 + ["[*]OC"]
+PC = (["C[*]"] + ["[*]Oc1ccc(cc1)C(C)(C)c1ccc(cc1)OC(=O)[*]"] * 12
+      + ["[*]OC"])
 
 
 def _build(tmp_path, sequence, chains=2, name="p", tacticity="atactic",
@@ -168,18 +171,51 @@ class TestGeometryLibraries:
             assert not any(variants[n].get("conformer_of")
                            for n in (names[0], names[-1]))
 
-    def test_amide_and_carbonyl_bonds_keep_their_torsion(self, tmp_path):
-        """Nylon-6: only the four CH2-CH2 torsions are sampled; the
-        N-CH2 and CH2-C(=O) bonds (an sp2 atom) keep the embedded value."""
+    def test_sp3_and_free_bonds_of_nylon(self, tmp_path):
+        """Nylon-6: the four CH2-CH2 torsions take RIS states; N-CH2 and
+        CH2-C(=O) (an sp2 atom) one of eight values 45 deg apart from the
+        embedded one."""
         variants = _build(tmp_path, NYLON6, chains=1).data["variants"]
         base = _backbone_torsions(variants["monomer_0_1i"])
         for entry in _conformers(variants).values():
             torsions = _backbone_torsions(entry)
-            assert len(entry["conformer"]["torsions"]) == 4
-            # N-CH2 (first) and CH2-C(=O) (last) keep the embedded value
+            values = entry["conformer"]["torsions"]
+            assert len(values) == len(torsions) == 6
+            for k, value in enumerate(values):
+                assert np.cos(np.radians(torsions[k] - value)) == \
+                    pytest.approx(1.0)
+            assert all(v in (TRANS, 60.0, -60.0) for v in values[1:-1])
             for k in (0, len(torsions) - 1):
+                step = (torsions[k] - base[k]) % 45.0
+                assert min(step, 45.0 - step) == pytest.approx(0.0, abs=1e-4)
+
+    def test_planar_bonds_inside_units_keep_their_torsion(self, tmp_path):
+        """PU: the urethane O-C(=O), C(=O)-N and N-C(=O) bonds inside the
+        repeat unit keep the embedded (trans) value; all other path
+        bonds are sampled."""
+        variants = _build(tmp_path, PU, chains=1).data["variants"]
+        base = _backbone_torsions(variants["monomer_0_1i"])
+        planar = (5, 6, 14)
+        assert all(np.cos(np.radians(base[k])) == pytest.approx(-1.0,
+                                                                abs=1e-3)
+                   for k in planar)
+        confs = _conformers(variants)
+        assert confs
+        for entry in confs.values():
+            torsions = _backbone_torsions(entry)
+            assert len(entry["conformer"]["torsions"]) == len(torsions) - 3
+            for k in planar:
                 assert np.cos(np.radians(torsions[k] - base[k])) == \
                     pytest.approx(1.0)
+
+    def test_aromatic_repeat_unit_gets_a_library(self, tmp_path, caplog):
+        """Bisphenol-A polycarbonate has no sp3-sp3 backbone bond: its
+        aryl-O and aryl-C bonds are sampled, and with trans carbonate
+        junctions its chains still grow (a rigid unit made them helices
+        that ran into themselves)."""
+        data = _build(tmp_path, PC).data
+        assert len(_conformers(data["variants"])) >= 4
+        assert "DETERMINISTIC" not in caplog.text
 
     def test_switched_off(self, tmp_path):
         for k, config in enumerate(({"sample_backbone_torsions": False},
@@ -196,9 +232,13 @@ class TestGeometryLibraries:
 
     def test_crowded_crankshaft_library_is_dropped(self, tmp_path):
         """PMMA's gauche conformers never fit in a chain, and its all-trans
-        conformer is a crankshaft: the library is dropped (pilot chain)."""
-        variants = _build(tmp_path, PMMA, chains=1).data["variants"]
-        assert not _conformers(variants)
+        conformer is a crankshaft: the library is dropped (pilot chain).
+        Its pilot chains grow less often with rotational-isomeric junction
+        torsions than with uniform ones: its junctions stay free."""
+        data = _build(tmp_path, PMMA, chains=1).data
+        assert not _conformers(data["variants"])
+        assert {j["kind"] for j in data["chains"][0]["junction_torsions"]} \
+            == {"free"}
 
     def test_reproducible(self, tmp_path):
         a = _build(tmp_path / "a", PE, tacticity="syndiotactic").data
@@ -263,7 +303,9 @@ class TestTypingConformers:
     """Stage 2: conformer variants share their base variant's types."""
 
     @pytest.mark.parametrize("ff", ["gaff2", "oplsaa"])
-    def test_used_conformers_written_with_base_types(self, tmp_path, ff):
+    def test_conformers_written_with_base_types(self, tmp_path, ff):
+        """Every conformer of a repeat unit a chain uses gets a file (in-box
+        regrowth may switch a position to any of them)."""
         geom = _build(tmp_path, PE)
         typer = UnitTyper(geom.dir, ff)
         library = typer.type()
@@ -274,7 +316,8 @@ class TestTypingConformers:
         written = {p.stem for p in build.glob("monomer_*.lt")}
         conformer_files = {n for n in written
                            if variants[n].get("conformer_of")}
-        assert conformer_files and conformer_files <= used
+        assert conformer_files == {n for n, v in variants.items()
+                                   if v.get("conformer_of")}
         assert {n for n in used if variants[n].get("conformer_of")} \
             <= conformer_files
         base = _lt_rows(build / "monomer_0_1i.lt")

@@ -187,6 +187,7 @@ class _Body:
     override: Optional[np.ndarray] = None   # regrown world coordinates
     regrown: Optional[list] = None          # regrown monomer transforms
     tilts: Optional[list] = None            # regrown monomer tilts (deg)
+    conformers: Optional[list] = None       # regrown backbone conformers
     intra_clash: int = 0                    # stage-1 intra-chain contacts
     n_core: Optional[int] = None            # grafted fillers: core atoms
 
@@ -307,7 +308,7 @@ class NanocompositeMCStrategy(PlacementStrategy):
             if b.regrown:
                 from .chain_regrowth import regrown_class_text
                 extra[f"{b.regrown_class}.lt"] = regrown_class_text(
-                    b.lt_path, b.regrown_class, b.regrown)
+                    b.lt_path, b.regrown_class, b.regrown, b.conformers)
         mins = report["min_distance"]
         logger.info(
             f"Atom-level placement complete: "
@@ -606,9 +607,11 @@ class NanocompositeMCStrategy(PlacementStrategy):
                 if transforms is not None:
                     body.regrown = transforms
                     body.tilts = list(grower.tilts)
+                    body.conformers = body.chain.conformer_choices(
+                        grower.names)
                     body.override = np.vstack([
-                        body.chain.local(m) @ R.T + t
-                        for m, (R, t) in enumerate(transforms)])
+                        body.chain.coords(name) @ R.T + t
+                        for name, (R, t) in zip(grower.names, transforms)])
                     return
         raise PackingError(
             f"Could not place matrix instance {body.instance} "

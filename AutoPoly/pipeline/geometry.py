@@ -64,6 +64,7 @@ from ..mc.chain_growth import (
     junction_transform,
     rotation_matrix_to_axis_angle,
 )
+from ..mc.junction_torsions import FREE, JunctionTorsion
 from .backbone_conformers import backbone_path, conformer_library
 from ..monomers.monomer_generator import (
     GEOM_MAP_PROP,
@@ -94,6 +95,98 @@ MAX_CHAIN_RETRIES = 5
 # connection atom -- the directions of the bonds cut at its "[*]" -- from
 # the capped fragment embedding through to geometry.json.
 OPEN_VALENCE_PROP = "_geom_open_valence"
+
+
+def _double_partner(atom: Chem.Atom, elements=None) -> Optional[Chem.Atom]:
+    """Neighbour double-bonded to ``atom`` (element in ``elements``), or None."""
+    for bond in atom.GetBonds():
+        if bond.GetBondType() == Chem.BondType.DOUBLE:
+            other = bond.GetOtherAtom(atom)
+            if elements is None or other.GetSymbol() in elements:
+                return other
+    return None
+
+
+def _carbonyl_pair(b: Chem.Atom, c: Chem.Atom
+                   ) -> Optional[Tuple[Chem.Atom, Chem.Atom]]:
+    """
+    (carbonyl atom, its O/S) when the bond b-c joins a non-aromatic
+    carbonyl / thiocarbonyl carbon to a non-aromatic N, O or S without a
+    double bond (amide, ester, urethane, carbonate, thioester), else None.
+    """
+    for k_atom, h_atom in ((b, c), (c, b)):
+        if k_atom.GetSymbol() != "C" or k_atom.GetIsAromatic():
+            continue
+        partner = _double_partner(k_atom, ("O", "S"))
+        if (partner is not None and h_atom.GetSymbol() in ("N", "O", "S")
+                and not h_atom.GetIsAromatic()
+                and _double_partner(h_atom) is None):
+            return k_atom, partner
+    return None
+
+
+def bond_kind(bond: Optional[Chem.Bond], b: Chem.Atom, c: Chem.Atom) -> str:
+    """
+    Torsion class of a backbone bond b-c of the whole-chain molecule:
+
+    - "fixed": not a single bond, or in a ring;
+    - "planar": amide, ester, urethane, carbonate, thioester (see
+      _carbonyl_pair);
+    - "conjugated": two non-aromatic atoms that each carry a double bond;
+    - "ris": two sp3 atoms;
+    - "free": any other single bond (aryl-X, sp2-sp3, ...).
+    """
+    if (bond is None or bond.GetBondType() != Chem.BondType.SINGLE
+            or bond.IsInRing()):
+        return "fixed"
+    if _carbonyl_pair(b, c) is not None:
+        return "planar"
+    if not (b.GetIsAromatic() or c.GetIsAromatic()) and \
+            _double_partner(b) is not None and _double_partner(c) is not None:
+        return "conjugated"
+    sp3 = Chem.rdchem.HybridizationType.SP3
+    if b.GetHybridization() == sp3 and c.GetHybridization() == sp3:
+        return "ris"
+    return "free"
+
+
+def classify_junction(bond: Optional[Chem.Bond], a: Optional[Chem.Atom],
+                      b: Chem.Atom, c: Chem.Atom, d: Optional[Chem.Atom],
+                      atoms: Optional[Tuple[int, int]] = None
+                      ) -> JunctionTorsion:
+    """
+    Torsion distribution of the junction bond B-C (see
+    mc.junction_torsions and bond_kind), from the whole-chain molecule.
+
+    ``bond`` is the chain bond between the two repeat units; ``a``-``b``
+    and ``c``-``d`` are atoms of the chain at the positions of the variants
+    the junction uses (a deduplicated variant stands for chemically
+    identical positions), so only the bond between ``a`` and ``b`` (and
+    ``c``, ``d``) and per-atom properties are used across them.  ``a`` and
+    ``d`` (the torsion reference atoms) may be None: the junction is then
+    free.  ``atoms`` are the variant indices of the reference atoms.
+
+    - planar: the backbone atoms on either side are anti (180 deg), or
+      syn when the reference atom on the carbonyl side is the carbonyl O/S
+      itself (end units without a backbone path);
+    - conjugated (s-trans): the double-bond partners anti, i.e. 180 deg
+      plus 180 deg for each reference atom that is not its atom's partner;
+    - ris: rotational-isomeric states;
+    - fixed and free bonds: free (uniform).
+    """
+    kind = bond_kind(bond, b, c)
+    if kind in ("fixed", "free") or a is None or d is None:
+        return FREE
+    if kind == "ris":
+        return JunctionTorsion.ris(atoms)
+    if kind == "planar":
+        k_atom, partner = _carbonyl_pair(b, c)
+        ref = a if k_atom.GetIdx() == b.GetIdx() else d
+        syn = ref.GetIdx() == partner.GetIdx()
+        return JunctionTorsion.planar(180.0 + 180.0 * syn, atoms)
+    flips = ((a.GetIdx() != _double_partner(b).GetIdx())
+             + (d.GetIdx() != _double_partner(c).GetIdx()))
+    return JunctionTorsion.conjugated(180.0 + 180.0 * flips, atoms)
 
 
 class _CappedConformerGenerator(ConformerGenerator):
@@ -853,15 +946,40 @@ class GeometryBuilder:
                            and self.config.use_mc_chain_growth
                            and getattr(self.config, "sample_backbone_torsions",
                                        False))
+        base_records = {}
         for variant in unique.values():
             name = self._variant_filename(variant, base_name)
-            variants[name] = self._serialize_variant(variant, name, model_id)
+            base_records[name] = self._serialize_variant(variant, name,
+                                                         model_id)
+        # torsion distribution of every junction (linear chains)
+        junction_models = None
+        if topology != "ring" and len(position_variants) > 1:
+            junction_models = self._junction_models(
+                position_variants, by_position, base_records, chain_mol)
+        # middle variants whose junction torsion distributions do not let a
+        # pilot chain grow (their junctions are then free)
+        crowded = set()
+        for variant in unique.values():
+            name = self._variant_filename(variant, base_name)
+            variants[name] = base_records[name]
             t1_name = f"{name}_T1"
             variants[t1_name] = self._serialize_variant(
                 variant, t1_name, model_id, t1_of=name
             )
-            if sample_torsions and variant.variant_type == "middle":
-                self._add_backbone_conformers(name, variants, chain_mol)
+            if (variant.variant_type == "middle" and topology != "ring"
+                    and self.config.use_mc_chain_growth):
+                junction = self._self_junction(name, by_position,
+                                               junction_models)
+                kept = self._settle_middle_unit(name, variants, chain_mol,
+                                                junction, sample_torsions)
+                if junction is not None and kept.is_free \
+                        and not junction.is_free:
+                    crowded.add(name)
+        if crowded:
+            junction_models = [
+                FREE if (by_position[k][0] in crowded
+                         or by_position[k + 1][0] in crowded) else m
+                for k, m in enumerate(junction_models)]
 
         # 6. Per-chain placements
         for chain_idx, chain_smiles in enumerate(model.sequenceSet):
@@ -872,9 +990,10 @@ class GeometryBuilder:
                 position_names.append(name_t1 if has_t1 else name)
 
             placements = self._compute_chain_placements(
-                position_names, variants, topology, chain_idx
+                position_names, variants, topology, chain_idx,
+                junction_models,
             )
-            chains.append({
+            chain = {
                 "id": f"chain_{len(chains)}",
                 "model_id": model_id,
                 "topology": topology,
@@ -882,7 +1001,92 @@ class GeometryBuilder:
                 "n_monomers": len(position_names),
                 "radius": self._chain_radius(topology, dop),
                 "role": role,
-            })
+            }
+            if junction_models is not None:
+                chain["junction_torsions"] = [m.to_dict()
+                                              for m in junction_models]
+            chains.append(chain)
+
+    def _junction_models(self, position_variants: list,
+                         by_position: List[Tuple[str, str]],
+                         records: Dict[str, Dict[str, Any]],
+                         chain_mol: Chem.Mol) -> List[JunctionTorsion]:
+        """
+        Torsion distribution of each junction of a linear chain (junction k
+        joins positions k and k+1), classified on the whole-chain molecule
+        (classify_junction).  The reference atoms are the backbone
+        neighbours of the connection atoms in the position's variant
+        (``records``: base variants by name), the atoms chain growth and
+        regrowth measure the torsion with.
+        """
+        chain_atom = {a.GetAtomMapNum(): a for a in chain_mol.GetAtoms()}
+
+        def map_num(mol: Chem.Mol, idx: int) -> int:
+            atom = mol.GetAtomWithIdx(idx)
+            return (atom.GetIntProp(GEOM_MAP_PROP)
+                    if atom.HasProp(GEOM_MAP_PROP) else atom.GetAtomMapNum())
+
+        templates: Dict[str, MonomerTemplate] = {}
+
+        def template(name: str) -> MonomerTemplate:
+            if name not in templates:
+                templates[name] = self._template_from_variant(name,
+                                                              records[name])
+            return templates[name]
+
+        def atom_of(name: str, idx: Optional[int]) -> Optional[Chem.Atom]:
+            if idx is None:
+                return None
+            return chain_atom.get(records[name]["atoms"][idx]["map_num"])
+
+        models: List[JunctionTorsion] = []
+        cache: Dict[Tuple[str, str], JunctionTorsion] = {}
+        for k in range(len(position_variants) - 1):
+            prev_name, cur_name = by_position[k][0], by_position[k + 1][0]
+            if (prev_name, cur_name) in cache:
+                models.append(cache[(prev_name, cur_name)])
+                continue
+            prev, cur = template(prev_name), template(cur_name)
+            model = FREE
+            if junction_ready(prev, cur):
+                a_idx = prev.backbone_neighbor("right")
+                d_idx = cur.backbone_neighbor("left")
+                b = atom_of(prev_name, prev.right_index)
+                c = atom_of(cur_name, cur.left_index)
+                # the junction bond itself, between the real positions
+                left_var, right_var = position_variants[k], position_variants[k + 1]
+                bond_b = chain_atom.get(map_num(
+                    left_var.mol, left_var.connection_atoms[1]))
+                bond_c = chain_atom.get(map_num(
+                    right_var.mol, right_var.connection_atoms[0]))
+                bond = (None if bond_b is None or bond_c is None else
+                        chain_mol.GetBondBetweenAtoms(bond_b.GetIdx(),
+                                                      bond_c.GetIdx()))
+                if b is not None and c is not None:
+                    model = classify_junction(
+                        bond, atom_of(prev_name, a_idx), b, c,
+                        atom_of(cur_name, d_idx),
+                        atoms=(None if a_idx is None or d_idx is None
+                               else (int(a_idx), int(d_idx))))
+            cache[(prev_name, cur_name)] = model
+            models.append(model)
+        kinds = {}
+        for m in models:
+            kinds[m.kind] = kinds.get(m.kind, 0) + 1
+        logger.debug(f"Junction torsions: {kinds}")
+        return models
+
+    @staticmethod
+    def _self_junction(name: str, by_position: List[Tuple[str, str]],
+                       models: Optional[List[JunctionTorsion]]
+                       ) -> Optional[JunctionTorsion]:
+        """Model of a junction joining variant ``name`` to itself, if any."""
+        if models is None:
+            return None
+        for k, model in enumerate(models):
+            if by_position[k][0] == name and by_position[k + 1][0] == name:
+                return model
+        return None
 
     def _align_variant(self, variant):
         """BackboneAligner alignment, carrying the open valences along."""
@@ -1050,13 +1254,126 @@ class GeometryBuilder:
             record["open_valence"] = open_valence
         return record
 
-    def _add_backbone_conformers(self, name: str, variants: Dict[str, Any],
-                                 chain_mol: Chem.Mol) -> None:
+    def _settle_middle_unit(self, name: str, variants: Dict[str, Any],
+                            chain_mol: Chem.Mol,
+                            junction: Optional[JunctionTorsion],
+                            sample: bool) -> JunctionTorsion:
         """
-        Add the backbone conformer library of middle variant ``name``:
-        variants "<name>_c<k>" (k = 1, 2, ...) and their mirrors
-        "<name>_c<k>_T1", with the same atoms, map numbers and bonds as
-        ``name``.  A conformer record carries "conformer_of" (its base
+        Backbone conformer library (with ``sample``) and junction torsions
+        of middle variant ``name`` for MC chain growth.  The library is
+        added to ``variants`` when chains grown from it can coil
+        (_library_coils).  Rotational-isomeric junction torsions
+        (``junction``: the junction joining the variant to itself; generic
+        states, set by sterics alone) are kept when pilot chains grow with
+        them about as well as with uniform junction torsions
+        (_junction_pilot); otherwise (PMMA) the junctions are sampled
+        uniformly, and the library is checked again with free junctions.
+        Planar (amide, ester, ...) junctions are always kept.  Returns the
+        junction distribution kept (FREE when none).
+        """
+        members = self._backbone_conformers(name, variants, chain_mol) \
+            if sample else {}
+        keep = bool(members) and self._library_coils(name, variants, members,
+                                                     junction)
+        if junction is None:
+            junction = FREE
+        if junction.kind == "ris" and not self._junction_pilot(
+                name, variants, members if keep else {}, junction):
+            logger.info(
+                f"{name}: pilot chains grow less often with {junction.kind} "
+                f"junction torsions {list(junction.states)} deg than with "
+                "uniform ones; the junctions of this repeat unit are sampled "
+                "uniformly")
+            junction = FREE
+            if members and not keep:
+                keep = self._library_coils(name, variants, members, junction)
+        if keep:
+            variants.update(members)
+        return junction
+
+    #: Pilot chains grown per junction torsion distribution, and their
+    #: length (see _junction_pilot).
+    JUNCTION_PILOT_CHAINS = 4
+    JUNCTION_PILOT_MONOMERS = 32
+
+    def _junction_pilot(self, name: str, variants: Dict[str, Any],
+                        members: Dict[str, Dict[str, Any]],
+                        junction: JunctionTorsion) -> bool:
+        """
+        Whether chains of middle variant ``name`` grow with junction
+        torsions ``junction`` (drawing from the conformer library
+        ``members`` if not empty).  JUNCTION_PILOT_CHAINS pilot chains of
+        JUNCTION_PILOT_MONOMERS units are grown, one attempt each with the
+        small PILOT_BUDGET; if not all of them grow, the same pilots are
+        grown with uniform junction torsions, and the distribution is kept
+        unless those grow more often.  PMMA's 32-unit pilots grew in 1 of
+        6 attempts with rotational-isomeric junctions and in 5 of 6 with
+        uniform ones (its bulky alpha substituents shift the real
+        states); every other polymer tested grew in all attempts either
+        way.
+        """
+        grown = self._pilot_chains(name, variants, members, junction)
+        if grown == self.JUNCTION_PILOT_CHAINS:
+            return True
+        return grown >= self._pilot_chains(name, variants, members, FREE)
+
+    def _pilot_chains(self, name: str, variants: Dict[str, Any],
+                      members: Dict[str, Dict[str, Any]],
+                      junction: JunctionTorsion) -> int:
+        """
+        How many of JUNCTION_PILOT_CHAINS pilot chains of middle variant
+        ``name`` (randomly mixed with its mirror image) grow with junction
+        torsions ``junction``, one attempt each (seeded per variant: the
+        same pilots for every distribution).
+        """
+        n = self.JUNCTION_PILOT_MONOMERS
+        templates = {suffix: self._template_from_variant(
+            name + suffix, variants[name + suffix]) for suffix in ("", "_T1")}
+        options = None
+        if members:
+            options = {}
+            for suffix in ("", "_T1"):
+                own = [c for c, e in members.items()
+                       if e["conformer_of"] == name + suffix]
+                options[suffix] = (
+                    [self._template_from_variant(c, members[c]) for c in own],
+                    [members[c]["conformer"]["weight"] for c in own])
+        base = templates[""]
+        half = n * (2.0 * float(np.max(np.linalg.norm(
+            base.get_all_coords() - base.get_center(), axis=1))) + 2.0)
+        rng = np.random.default_rng(
+            (self._effective_conformer_seed(), zlib.crc32(name.encode()), 2))
+        grown = 0
+        for _ in range(self.JUNCTION_PILOT_CHAINS):
+            mirror = ["_T1" if m else "" for m in rng.random(n) < 0.5]
+            trials, lookahead, backtracks = self.PILOT_BUDGET
+            growth = ChainGrowthMC(
+                CollisionDetector(((-half, half),) * 3, cell_size=5.0),
+                trials,
+                intrachain_exclude_neighbors=(
+                    self.config.mc_intrachain_exclude_neighbors),
+                rng=rng,
+            )
+            growth.lookahead_trials = lookahead
+            growth.max_backtracks_per_monomer = backtracks
+            try:
+                growth.grow_chain_from_templates(
+                    [templates[m] for m in mirror],
+                    alternatives=(None if options is None
+                                  else [options[m] for m in mirror]),
+                    junction_torsions=[junction] * (n - 1))
+                grown += 1
+            except RuntimeError:
+                continue
+        return grown
+
+    def _backbone_conformers(self, name: str, variants: Dict[str, Any],
+                             chain_mol: Chem.Mol) -> Dict[str, Dict[str, Any]]:
+        """
+        Backbone conformer library of middle variant ``name``: variants
+        "<name>_c<k>" (k = 1, 2, ...) and their mirrors "<name>_c<k>_T1",
+        with the same atoms, map numbers and bonds as ``name`` (empty when
+        it has none).  A conformer record carries "conformer_of" (its base
         variant: ``name``, or "<name>_T1" for a mirror) and "conformer"
         (index, weight, torsion values).
         """
@@ -1064,15 +1381,17 @@ class GeometryBuilder:
         valence = record.get("open_valence") or {}
         conn = record["connection_atoms"]
         if valence.get("left") is None or valence.get("right") is None:
-            return
+            return {}
         rotatable = self._rotatable_backbone_bonds(record, chain_mol)
         library = conformer_library(
             [a["element"] for a in record["atoms"]],
             np.array([a["coords"] for a in record["atoms"]], dtype=float),
             record["bonds"], conn["left"], conn["right"],
-            valence["left"], valence["right"], rotatable,
+            valence["left"], valence["right"],
+            [(a, b) for a, b, _ in rotatable],
             seed=(self._effective_conformer_seed(),
                   zlib.crc32(name.encode())),
+            kinds=[kind for _, _, kind in rotatable],
         )
         members: Dict[str, Dict[str, Any]] = {}
         for k, conformer in enumerate(library, start=1):
@@ -1103,13 +1422,13 @@ class GeometryBuilder:
                 conformer_of=f"{name}_T1",
                 conformer=dict(info, torsions=[-t for t in info["torsions"]]),
             )
-        if members and self._library_coils(name, variants, members):
-            variants.update(members)
+        return members
 
     #: Monomers of the pilot chain that checks a library with crankshaft
-    #: members (see _library_coils).
+    #: members (_library_coils) or junction torsions (_junction_pilot).
     PILOT_MONOMERS = 16
-    #: Pilot chains tried before a library counts as unusable.
+    #: Pilot chains tried before a library / junction distribution counts
+    #: as unusable.
     PILOT_ATTEMPTS = 3
     #: Growth budgets of a pilot chain (torsion trials per visit,
     #: look-ahead trials, backtracks per monomer): a library whose bending
@@ -1117,7 +1436,8 @@ class GeometryBuilder:
     PILOT_BUDGET = (100, 50, 2)
 
     def _library_coils(self, name: str, variants: Dict[str, Any],
-                       members: Dict[str, Dict[str, Any]]) -> bool:
+                       members: Dict[str, Dict[str, Any]],
+                       junction: Optional[JunctionTorsion] = None) -> bool:
         """
         Whether chains grown from the conformer library of middle variant
         ``name`` can coil.
@@ -1175,7 +1495,9 @@ class GeometryBuilder:
             growth.max_backtracks_per_monomer = backtracks
             try:
                 placed = growth.grow_chain_from_templates(
-                    [base] * n, alternatives=alternatives)
+                    [base] * n, alternatives=alternatives,
+                    junction_torsions=(None if junction is None
+                                       else [junction] * (n - 1)))
             except RuntimeError:
                 continue
             interior = placed[1:-1]
@@ -1193,20 +1515,21 @@ class GeometryBuilder:
         return False
 
     @staticmethod
-    def _rotatable_backbone_bonds(record: Dict[str, Any],
-                                  chain_mol: Chem.Mol) -> List[Tuple[int, int]]:
+    def _rotatable_backbone_bonds(record: Dict[str, Any], chain_mol: Chem.Mol
+                                  ) -> List[Tuple[int, int, str]]:
         """
-        Single, acyclic bonds between two sp3 atoms on the path between a
-        middle variant's connection atoms, as (a, b) variant atom indices
-        with ``a`` nearer the left connection atom; the bond types and
-        hybridizations are those of the whole chain.
+        Rotatable bonds on the path between a middle variant's connection
+        atoms, as (a, b, kind) with variant atom indices, ``a`` nearer the
+        left connection atom, and kind "ris" (two sp3 atoms) or "free"
+        (any other single acyclic bond that is not planar: aryl-X,
+        sp2-sp3); see bond_kind.  Bond types and hybridizations are those
+        of the whole chain.
         """
         conn = record["connection_atoms"]
         atoms = record["atoms"]
         path = backbone_path(len(atoms), record["bonds"],
                              conn["left"], conn["right"])
         chain_atom = {a.GetAtomMapNum(): a for a in chain_mol.GetAtoms()}
-        sp3 = Chem.rdchem.HybridizationType.SP3
         rotatable = []
         for a, b in zip(path, path[1:]):
             atom_a = chain_atom.get(atoms[a]["map_num"])
@@ -1215,12 +1538,9 @@ class GeometryBuilder:
                 continue
             bond = chain_mol.GetBondBetweenAtoms(atom_a.GetIdx(),
                                                  atom_b.GetIdx())
-            if (bond is None or bond.GetBondType() != Chem.BondType.SINGLE
-                    or bond.IsInRing()):
-                continue
-            if atom_a.GetHybridization() == sp3 and \
-                    atom_b.GetHybridization() == sp3:
-                rotatable.append((a, b))
+            kind = bond_kind(bond, atom_a, atom_b)
+            if kind in ("ris", "free"):
+                rotatable.append((a, b, kind))
         return rotatable
 
     # ------------------------------------------------------------------
@@ -1232,8 +1552,12 @@ class GeometryBuilder:
         variants: Dict[str, Any],
         topology: str,
         chain_idx: int,
+        junction_torsions: Optional[List[JunctionTorsion]] = None,
     ) -> List[Dict[str, Any]]:
-        """Compute per-monomer transforms for one chain."""
+        """
+        Compute per-monomer transforms for one chain (``junction_torsions``:
+        torsion distribution per junction, None = all free).
+        """
         n = len(position_names)
         if n == 1:
             # Single monomers are placed as whole units at box-packing time
@@ -1241,8 +1565,10 @@ class GeometryBuilder:
         if topology == "ring":
             return self._ring_placements(position_names)
         if self.config.use_mc_chain_growth:
-            return self._mc_placements(position_names, variants, chain_idx)
-        return self._deterministic_placements(position_names, variants)
+            return self._mc_placements(position_names, variants, chain_idx,
+                                       junction_torsions)
+        return self._deterministic_placements(position_names, variants,
+                                              junction_torsions)
 
     def _ring_placements(self, position_names: List[str]) -> List[Dict[str, Any]]:
         """Circular placement for ring topologies."""
@@ -1265,13 +1591,15 @@ class GeometryBuilder:
         self,
         position_names: List[str],
         variants: Dict[str, Any],
+        junction_torsions: Optional[List[JunctionTorsion]] = None,
     ) -> List[Dict[str, Any]]:
         """
         Deterministic placement (also the MC fallback).
 
         Variants with open-valence data are joined across chemically
-        oriented junction bonds with trans-first backbone torsions
-        (mc.chain_growth.grow_chain_deterministic).  Variants without it
+        oriented junction bonds with trans-first backbone torsions (planar
+        junctions: their state first; see
+        mc.chain_growth.grow_chain_deterministic).  Variants without it
         (geometry written before open valences were recorded) keep the
         legacy straight-line spacing, whose junctions are collinear.
         """
@@ -1280,7 +1608,8 @@ class GeometryBuilder:
             for name in position_names
         ]
         if all(junction_ready(a, b) for a, b in zip(templates, templates[1:])):
-            transforms = grow_chain_deterministic(templates)
+            transforms = grow_chain_deterministic(
+                templates, junction_torsions=junction_torsions)
             return [
                 self._placement(name, *self._transform_fields(R, t, i == 0))
                 for i, (name, (R, t)) in enumerate(zip(position_names,
@@ -1332,6 +1661,7 @@ class GeometryBuilder:
         position_names: List[str],
         variants: Dict[str, Any],
         chain_idx: int,
+        junction_torsions: Optional[List[JunctionTorsion]] = None,
     ) -> List[Dict[str, Any]]:
         """
         MC self-avoiding chain growth with retries and deterministic fallback
@@ -1368,7 +1698,7 @@ class GeometryBuilder:
         rounds = [alternatives, None] if alternatives is not None else [None]
         for k, choices in enumerate(rounds):
             placements = self._grow_mc(templates, choices, box_bounds,
-                                       chain_idx)
+                                       chain_idx, junction_torsions)
             if placements is not None:
                 return placements
             if k + 1 < len(rounds):
@@ -1388,10 +1718,13 @@ class GeometryBuilder:
             + "=" * 70,
             chain_idx, MAX_CHAIN_RETRIES,
         )
-        return self._deterministic_placements(position_names, variants)
+        return self._deterministic_placements(position_names, variants,
+                                              junction_torsions)
 
     def _grow_mc(self, templates: List[MonomerTemplate], alternatives,
-                 box_bounds, chain_idx: int) -> Optional[List[Dict[str, Any]]]:
+                 box_bounds, chain_idx: int,
+                 junction_torsions: Optional[List[JunctionTorsion]] = None
+                 ) -> Optional[List[Dict[str, Any]]]:
         """Placements of MAX_CHAIN_RETRIES MC growth attempts, or None."""
         cfg = self.config
         for retry in range(MAX_CHAIN_RETRIES):
@@ -1406,7 +1739,8 @@ class GeometryBuilder:
             )
             try:
                 mc_placements = chain_mc.grow_chain_from_templates(
-                    templates, chain_id=chain_idx, alternatives=alternatives
+                    templates, chain_id=chain_idx, alternatives=alternatives,
+                    junction_torsions=junction_torsions,
                 )
                 return [
                     self._placement(

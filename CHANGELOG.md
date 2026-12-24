@@ -36,27 +36,72 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **MC chain growth samples the torsions inside the repeat units**
   (output change for MC-grown chains whose middle repeat units have a
-  rotatable sp3-sp3 backbone bond: PE, PP, PS, PVC, PEO, PDMS, nylons,
-  polyesters, polyurethanes, ...) — a repeat unit was placed as a rigid
-  body with its backbone torsions anti, so only the junction torsions
-  were sampled and long repeat units were straight rods: nylon-6 and
-  polyurethane chains came out two to three times too extended, and at
+  rotatable backbone bond: PE, PP, PS, PVC, PEO, PDMS, nylons, polyesters,
+  polycarbonates, polyurethanes, ...) — a repeat unit was placed as a
+  rigid body with its backbone torsions anti, so only the junction
+  torsions were sampled and long repeat units were straight rods: nylon-6
+  and polyurethane chains came out two to three times too extended, and at
   melt density atom-level packing rejected them for spanning more than
   twice the box. Every middle repeat unit now gets a library of up to 8
-  backbone conformers (each rotatable sp3-sp3 backbone torsion trans with
-  probability 1/2, gauche+/- with 1/4 each; amide, ester, conjugated and
-  ring bonds keep their value), written as variants `<unit>_c<k>` with the
-  unit's atoms, types and charges, and growth draws one with every
-  junction torsion, with a one-step look-ahead. RMS end-to-end distances
-  (20 chains): nylon-6 20-mers 70 -> 37 A, BDO/HDI polyurethane 10-mers
-  129 -> 48 A, PE 60-mers 69 -> 33 A, PET 12-mers 55 -> 42 A. Vinyl units
-  whose gauche conformers do not fit next to their neighbours (PMMA) stay
-  rigid, as before: their all-trans conformer alone would make a straight
+  backbone conformers (each sp3-sp3 backbone torsion trans with
+  probability 1/2, gauche+/- with 1/4 each; other single bonds such as
+  aryl-O, aryl-C and CH2-C(=O) one of 8 values 45 deg apart; amide, ester,
+  conjugated and ring bonds keep their value), written as variants
+  `<unit>_c<k>` with the unit's atoms, types and charges, and growth draws
+  one with every junction torsion, with a one-step look-ahead. With
+  uniform junction torsions, RMS end-to-end distances (20 chains) went
+  from: nylon-6 20-mers 70 -> 37 A, BDO/HDI polyurethane 10-mers
+  129 -> 48 A, PE 60-mers 69 -> 33 A, PET 12-mers 55 -> 42 A (see the
+  next entry for the junction torsions). Vinyl units whose gauche
+  conformers do not fit next to their neighbours (PMMA) stay rigid, as
+  before: their all-trans conformer alone would make a straight
   crankshaft. `GeometryConfig(sample_backbone_torsions=False)` restores
-  rigid repeat units. Stage 2 writes `.lt` files only for the conformers
-  the chains use; mirror images, backbone conformers and position-specific
-  types (`_p<pos>`) combine (`<unit>_p<pos>_c<k>_T1`), for every force
-  field including OpenFF.
+  rigid repeat units. Mirror images, backbone conformers and
+  position-specific types (`_p<pos>`) combine (`<unit>_p<pos>_c<k>_T1`),
+  for every force field including OpenFF.
+- **Junction torsions follow the chemistry of the junction bond**
+  (output change for linear chains grown by MC, placed deterministically
+  or regrown in the box) — the torsion about the bond joining two repeat
+  units was drawn uniformly, so many amide, ester, urethane and carbonate
+  bonds between repeat units came out cis or twisted, which MD at room
+  temperature does not undo (a barrier of about 20 kcal/mol). With rigid
+  repeat units (as in 2.1.0; 8 chains of 30 units), the junctions more
+  than 90 deg from trans were 52% for nylon-6 and BDO/HDI polyurethane,
+  36% for bisphenol-A polycarbonate, 35% for an aramid, 21% for
+  polylactide and 19% for PET, and 37% of polyacetylene's junctions were
+  far from s-trans. Each junction is now classified on the whole chain
+  molecule: amide, ester, urethane, carbonate and thioester junctions are
+  trans (180 +- 8 deg), junctions between two double bonds s-trans
+  (+- 10 deg), sp3-sp3 junctions take rotational isomeric states (trans
+  1/2, gauche+/- 1/4 each, +- 10 deg), all others stay uniform. The same
+  chains now have every planar junction within 30 deg of trans and grow
+  without retries. The distributions are stored per chain in
+  `geometry.json` (`junction_torsions`, with their reference atoms) and
+  in the stage-2 chain file, and MC growth (with its look-ahead),
+  deterministic placement (most likely torsion first) and in-box regrowth
+  draw from them. A pilot check grows chains of each repeat unit with the
+  rotational isomeric states and with uniform torsions; where the states
+  do worse (PMMA, whose bulky alpha substituents shift its real states),
+  that unit's junctions stay uniform. `AutoPoly.mc.JunctionTorsion` is the
+  distribution; `pipeline.geometry.bond_kind` / `classify_junction` the
+  classification. With this and the previous entry, RMS end-to-end
+  distances against 2.1.0 (20 chains): PE 60-mers 65 -> 47 A (about 43 A
+  from C_inf 6.7), nylon-6 20-mers 74 -> 54 A, BDO/HDI polyurethane
+  10-mers 128 -> 41 A, polylactide 40-mers 74 -> 39 A; the table is in
+  "Torsions inside the repeat units" in `docs/guides/mc-placement.md`.
+- **In-box regrowth samples the backbone conformers of the repeat units**
+  (output change for chains that atom-level packing regrows) — a regrown
+  chain kept the conformer each repeat unit had in stage 1 and drew only
+  the junction torsions, so with trans amide and ester junctions a chain
+  of rigid-looking units could hardly change shape. Each regrown unit now
+  draws a conformer from its library with every junction torsion, as
+  chain growth does, and the regrown chain class instantiates and imports
+  that conformer's class (`<unit>_c<k>[_T1]`, same atoms, types and
+  charges). Stage 2 therefore writes an `.lt` file for every conformer of
+  a repeat unit that a chain uses, and the chain file lists them
+  (`alternatives`). Forced regrowth of nine polymers (3 chains of 12
+  units; OPLS-AA, GAFF2, OpenFF) switched 15-27 of the 36 units to another
+  conformer, and every system ran in LAMMPS.
 - **`mc_random` packs atoms instead of bounding spheres** (output change
   for every system packed with the default strategy) — `mc_random` placed
   each chain or molecule as a whole bounding sphere in a non-periodic box,

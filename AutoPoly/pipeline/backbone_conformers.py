@@ -11,23 +11,33 @@ straight rod about 10 A long, and the chain could only bend at the
 junctions: such chains spanned up to twice the box at melt density.
 
 Here every middle variant gets a small library of conformers that differ in
-their rotatable backbone torsions, each set to a rotational isomeric state:
-trans (180 deg) or gauche (+60 / -60 deg).  Chain growth draws one conformer
-per position together with the junction torsion, so the torsions inside the
+their rotatable backbone torsions.  Chain growth draws one conformer per
+position together with the junction torsion, so the torsions inside the
 repeat units are sampled as well.
 
-Rotatable backbone bonds are the single, acyclic bonds between two sp3
-atoms on the shortest path between the two connection atoms.  Amide, ester
-and conjugated bonds (an sp2 atom) and ring bonds keep their embedded
-values.
+Rotatable backbone bonds are the single, acyclic bonds on the shortest
+path between the two connection atoms, classified on the whole chain as
+for the junctions between repeat units (pipeline.geometry.bond_kind):
 
-Each rotatable torsion is trans with probability 1/2 and gauche+ or gauche-
-with 1/4 each (a gauche energy of about 0.5 kcal/mol near room
-temperature, as for polyethylene; no chemistry-specific RIS parameters).  A
-library holds the distinct rows of a stratified sample of LIBRARY_ROWS = 8
-rows: each torsion column is a random permutation of 4 trans, 2 gauche+ and
-2 gauche-, so every torsion has exactly these frequencies and gauche+/- are
-balanced, and the columns are independent of each other.  Rows whose atoms
+- between two sp3 atoms ("ris"): a rotational isomeric state, trans
+  (180 deg) with probability 1/2, gauche+ or gauche- (+60 / -60 deg) with
+  1/4 each (a gauche energy of about 0.5 kcal/mol near room temperature,
+  as for polyethylene; no chemistry-specific RIS parameters);
+- any other non-planar bond ("free": aryl-O, aryl-C, sp2-sp3 such as
+  CH2-C(=O) or O-CH2 of an ester): one of FREE_STATES evenly spaced
+  values from the embedded one, each with probability 1/8.  Without them
+  repeat units with no sp3-sp3 backbone bond (bisphenol-A polycarbonate,
+  polylactide) were rigid, and with planar junctions their chains became
+  rigid helices that ran into themselves.
+
+Amide, ester, urethane and conjugated bonds and ring bonds keep their
+embedded values.
+
+A library holds the distinct rows of a stratified sample of LIBRARY_ROWS =
+8 rows: each torsion column is a random permutation of 4 trans, 2 gauche+
+and 2 gauche- (or of the 8 free values), so every torsion has exactly
+these frequencies and gauche+/- are balanced, and the columns are
+independent of each other.  Rows whose atoms
 overlap are dropped: pairs three or more bonds apart closer than the chain
 growth contact limit, with the backbone atoms of the two neighbouring
 monomers stood in for by carbon caps along the open valences.  Of SAMPLES
@@ -56,6 +66,8 @@ TRANS, GAUCHE_PLUS, GAUCHE_MINUS = 180.0, 60.0, -60.0
 COLUMN = (TRANS,) * 4 + (GAUCHE_PLUS,) * 2 + (GAUCHE_MINUS,) * 2
 #: Rows (sampled conformations) per library before overlap rejection.
 LIBRARY_ROWS = len(COLUMN)
+#: Values (deg, from the embedded torsion) of one column of a free bond.
+FREE_STATES = tuple(360.0 * k / LIBRARY_ROWS for k in range(LIBRARY_ROWS))
 #: Stratified samples tried; the one with the most overlap-free rows wins.
 SAMPLES = 20
 #: Length (A) of the cap bonds standing in for the neighbouring monomers.
@@ -202,6 +214,7 @@ def conformer_library(
     right_valence: Sequence[float],
     rotatable: Sequence[Tuple[int, int]],
     seed: Sequence[int],
+    kinds: Optional[Sequence[str]] = None,
 ) -> List[BackboneConformer]:
     """
     Backbone conformer library of a middle variant (see the module
@@ -215,6 +228,7 @@ def conformer_library(
         rotatable: Rotatable backbone bonds (a, b) on the path from
             ``left`` to ``right``, ``a`` the atom nearer to ``left``.
         seed: Seed of the stratified sampling (NumPy SeedSequence entropy).
+        kinds: Per rotatable bond, "ris" (default) or "free".
 
     Returns:
         Conformers by decreasing weight; the atoms on the left of each
@@ -228,6 +242,18 @@ def conformer_library(
     # rows must not overlap more than the embedded geometry already does
     threshold = min(1.0, frag.clearance(frag.coords)) - 1e-6
     rng = np.random.default_rng(list(seed))
+    if kinds is None:
+        kinds = ["ris"] * len(rotatable)
+    values = []
+    for (prev, a, b, nxt, _), kind in zip(frag.torsions, kinds):
+        if kind == "free":
+            embedded = np.degrees(dihedral_angle(*frag.coords[[prev, a, b,
+                                                               nxt]]))
+            values.append(tuple(
+                float(round((embedded + step + 180.0) % 360.0 - 180.0, 6))
+                for step in FREE_STATES))
+        else:
+            values.append(COLUMN)
 
     built: Dict[tuple, Optional[np.ndarray]] = {}
 
@@ -239,7 +265,7 @@ def conformer_library(
 
     best: List[tuple] = []
     for _ in range(SAMPLES):
-        columns = [rng.permutation(COLUMN) for _ in rotatable]
+        columns = [rng.permutation(column) for column in values]
         rows = [tuple(float(v) for v in row) for row in zip(*columns)]
         ok = [row for row in rows if accepted(row)]
         if len(ok) > len(best):
